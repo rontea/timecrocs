@@ -1,0 +1,17 @@
+node_modules
+dist
+build
+coverage
+.git
+.github
+.firebase
+.aistudio
+doc
+*.log
+.DS_Store
+.env*
+!.env.example
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+chronos_app.sqlite*

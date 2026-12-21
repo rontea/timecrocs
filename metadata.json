@@ -1,0 +1,6 @@
+{
+  "name": "ChronosPlan - Calendar, Kanban & Prompt Studio",
+  "description": "Minimalist local-first calendar and appointment app with custom tag audio alerts, Kanban task board, prompt manager, timezone converter, and encrypted Google Drive cross-device sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

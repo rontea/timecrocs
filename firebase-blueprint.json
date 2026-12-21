@@ -1,0 +1,605 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account metadata for ChronosPlan cloud workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 320 },
+        "displayName": { "type": "string", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt", "updatedAt"]
+    },
+    "CustomTag": {
+      "title": "CustomTag",
+      "description": "Color-coded event/task tag with audio notification preferences.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "color": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "soundType": { "type": "string", "maxLength": 40 },
+        "notificationLeadMinutes": { "type": "number" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "color", "soundType", "notificationLeadMinutes", "priority", "createdAt", "updatedAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Scheduled calendar appointment or time block.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 10000 },
+        "startTime": { "type": "string", "maxLength": 64 },
+        "endTime": { "type": "string", "maxLength": 64 },
+        "timezone": { "type": "string", "maxLength": 100 },
+        "isAllDay": { "type": "boolean" },
+        "recurrence": { "type": "string", "enum": ["none", "daily", "workdays", "weekly", "biweekly", "monthly", "yearly"] },
+        "recurUntil": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["todo", "scheduled", "in_progress", "completed", "archived"] },
+        "location": { "type": "string", "maxLength": 500 },
+        "kanbanOrder": { "type": "number" },
+        "tagIds": { "type": "array" },
+        "contactIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "description", "startTime", "endTime", "timezone", "isAllDay", "recurrence", "status", "kanbanOrder", "tagIds", "createdAt", "updatedAt"]
+    },
+    "PromptItem": {
+      "title": "PromptItem",
+      "description": "Reusable prompt template.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "systemPrompt": { "type": "string", "maxLength": 20000 },
+        "userTest": { "type": "string", "maxLength": 20000 },
+        "category": { "type": "string", "maxLength": 100 },
+        "tags": { "type": "array" },
+        "usageCount": { "type": "number" },
+        "favorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "systemPrompt", "userTest", "category", "tags", "usageCount", "favorite", "createdAt", "updatedAt"]
+    },
+    "TaskItem": {
+      "title": "TaskItem",
+      "description": "Kanban / quick-capture task item.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "dueDate": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["todo", "scheduled", "in_progress", "completed", "archived"] },
+        "tagId": { "type": "string", "maxLength": 128 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "notes": { "type": "string", "maxLength": 10000 },
+        "recurrence": { "type": "string", "enum": ["none", "daily", "workdays", "weekly", "biweekly", "monthly", "yearly"] },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "status", "priority", "createdAt", "updatedAt"]
+    },
+    "NoteItem": {
+      "title": "NoteItem",
+      "description": "Sticky note or rich-text executive document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "content": { "type": "string", "maxLength": 100000 },
+        "type": { "type": "string", "enum": ["document", "sticky"] },
+        "color": { "type": "string", "enum": ["yellow", "green", "blue", "pink", "purple", "orange", "dark"] },
+        "pinned": { "type": "boolean" },
+        "tags": { "type": "array" },
+        "contactIds": { "type": "array" },
+        "archived": { "type": "boolean" },
+        "posX": { "type": "number" },
+        "posY": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "content", "type", "color", "pinned", "tags", "archived", "createdAt", "updatedAt"]
+    },
+    "BirthdayItem": {
+      "title": "BirthdayItem",
+      "description": "Birthday reminder record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "birthDate": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "birthYear": { "type": "number" },
+        "relationship": { "type": "string", "enum": ["family", "friend", "colleague", "partner", "vip", "other"] },
+        "notes": { "type": "string", "maxLength": 5000 },
+        "leadDays": { "type": "number" },
+        "soundAlert": { "type": "boolean" },
+        "soundType": { "type": "string", "maxLength": 40 },
+        "calendarEventId": { "type": "string", "maxLength": 128 },
+        "contactId": { "type": "string", "maxLength": 128 },
+        "wishedYear": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "birthDate", "relationship", "leadDays", "soundAlert", "soundType", "createdAt", "updatedAt"]
+    },
+    "ContactItem": {
+      "title": "ContactItem",
+      "description": "Address book contact with PII stored strictly inside the owner's private collection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "email": { "type": "string", "maxLength": 320 },
+        "phone": { "type": "string", "maxLength": 64 },
+        "company": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["client", "colleague", "friend", "family", "partner", "vip", "vendor", "other"] },
+        "birthday": { "type": "string", "maxLength": 32 },
+        "birthYear": { "type": "number" },
+        "address": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 10000 },
+        "avatarColor": { "type": "string", "maxLength": 40 },
+        "tags": { "type": "array" },
+        "favorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "category", "tags", "favorite", "createdAt", "updatedAt"]
+    },
+    "SubscriptionItem": {
+      "title": "SubscriptionItem",
+      "description": "Recurring subscription monitor with renewal & attention reminders.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "vendor": { "type": "string", "maxLength": 200 },
+        "cost": { "type": "number" },
+        "currency": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "billingCycle": { "type": "string", "enum": ["weekly", "monthly", "quarterly", "yearly"] },
+        "nextBillingDate": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "trial", "paused", "cancelled"] },
+        "category": { "type": "string", "enum": ["software", "cloud", "media", "productivity", "finance", "security", "utilities", "other"] },
+        "autoRenew": { "type": "boolean" },
+        "cancelBeforeRenewal": { "type": "boolean" },
+        "attentionDate": { "type": "string", "maxLength": 32 },
+        "attentionNote": { "type": "string", "maxLength": 500 },
+        "reminderDays": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 200 },
+        "url": { "type": "string", "maxLength": 1000 },
+        "notes": { "type": "string", "maxLength": 5000 },
+        "color": { "type": "string", "maxLength": 40 },
+        "calendarEventId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "cost", "currency", "billingCycle", "nextBillingDate", "status", "category", "autoRenew", "reminderDays", "createdAt", "updatedAt"]
+    },
+    "ProjectItem": {
+      "title": "ProjectItem",
+      "description": "Project workspace with objectives, timeline span, optional free-form real-time clock, archival status, and due/near-deadline reminders.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "objectives": { "type": "array" },
+        "color": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["planning", "active", "on_hold", "completed"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "isFreeform": { "type": "boolean" },
+        "hasDeadline": { "type": "boolean" },
+        "startDate": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "initialDueDate": { "type": "string", "maxLength": 32 },
+        "initialDueTime": { "type": "string", "maxLength": 16 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "dueTime": { "type": "string", "maxLength": 16 },
+        "reminderDays": { "type": "number" },
+        "nearDeadlineMinutes": { "type": "number" },
+        "soundAlert": { "type": "boolean" },
+        "soundType": { "type": "string", "maxLength": 40 },
+        "actualStartAt": { "type": "string", "maxLength": 64 },
+        "elapsedSeconds": { "type": "number" },
+        "timerStartedAtMs": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "archivedAt": { "type": "string", "maxLength": 64 },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "reopenedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "color", "status", "priority", "startDate", "reminderDays", "soundAlert", "soundType", "createdAt", "updatedAt"]
+    },
+    "WorkChunkItem": {
+      "title": "WorkChunkItem",
+      "description": "Manageable work component within a project containing ordered tasks, dates, status, priority, and dependencies.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "blocked", "completed"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "startDate": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "targetEndDate": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "dependencies": { "type": "array" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "projectId", "title", "status", "priority", "startDate", "targetEndDate", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "ProjectTaskItem": {
+      "title": "ProjectTaskItem",
+      "description": "Project task belonging to a Work Chunk (or legacy phase) with optional subtasks, due date, real-time start clock, time limit, and completion date.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workChunkId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "phase": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "done"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "scheduledDate": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "scheduledTime": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "dueTime": { "type": "string", "maxLength": 16 },
+        "timeLimitMinutes": { "type": "number" },
+        "elapsedSeconds": { "type": "number" },
+        "timerStartedAtMs": { "type": "number" },
+        "timeLimitAlerted": { "type": "boolean" },
+        "reminderMinutesBefore": { "type": "number" },
+        "orderIndex": { "type": "number" },
+        "subtasks": { "type": "array" },
+        "actualStartAt": { "type": "string", "maxLength": 64 },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "projectId", "title", "phase", "status", "priority", "scheduledDate", "scheduledTime", "timeLimitMinutes", "elapsedSeconds", "reminderMinutesBefore", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "TimerItem": {
+      "title": "TimerItem",
+      "description": "Cloud-synced countdown timer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "durationSeconds": { "type": "number" },
+        "remainingSeconds": { "type": "number" },
+        "status": { "type": "string", "enum": ["idle", "running", "paused", "completed"] },
+        "endTimeMs": { "type": "number" },
+        "soundType": { "type": "string", "maxLength": 40 },
+        "repeatAlarm": { "type": "boolean" },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "label", "durationSeconds", "remainingSeconds", "status", "soundType", "repeatAlarm", "createdAt", "updatedAt"]
+    },
+    "OutlookConfig": {
+      "title": "OutlookConfig",
+      "description": "Outlook email monitor preferences.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isConnected": { "type": "boolean" },
+        "accountEmail": { "type": "string", "maxLength": 320 },
+        "accountName": { "type": "string", "maxLength": 200 },
+        "pollIntervalSeconds": { "type": "number" },
+        "soundAlert": { "type": "boolean" },
+        "soundType": { "type": "string", "maxLength": 40 },
+        "filterUrgentOnly": { "type": "boolean" },
+        "autoExtractEvents": { "type": "boolean" },
+        "lastChecked": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "isConnected", "pollIntervalSeconds", "soundAlert", "soundType", "filterUrgentOnly", "autoExtractEvents", "createdAt", "updatedAt"]
+    },
+    "OutlookMessage": {
+      "title": "OutlookMessage",
+      "description": "Synced Outlook monitor alert message.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "senderName": { "type": "string", "maxLength": 200 },
+        "senderEmail": { "type": "string", "maxLength": 320 },
+        "preview": { "type": "string", "maxLength": 5000 },
+        "receivedDateTime": { "type": "string", "maxLength": 64 },
+        "importance": { "type": "string", "enum": ["low", "normal", "high"] },
+        "isRead": { "type": "boolean" },
+        "hasAttachments": { "type": "boolean" },
+        "webLink": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["meeting", "urgent", "general", "task"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "subject", "senderName", "senderEmail", "preview", "receivedDateTime", "importance", "isRead", "hasAttachments", "createdAt", "updatedAt"]
+    },
+    "SystemSuperAdminConfig": {
+      "title": "SystemSuperAdminConfig",
+      "description": "Hashed Super Admin credentials and forced first-login password rotation state stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminEmail": { "type": "string", "minLength": 3, "maxLength": 320 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "passwordHash": { "type": "string", "minLength": 32, "maxLength": 256 },
+        "passwordSalt": { "type": "string", "minLength": 16, "maxLength": 128 },
+        "mustChangePassword": { "type": "boolean" },
+        "adminPortalInitialized": { "type": "boolean" },
+        "passwordChangedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "adminEmail", "username", "passwordHash", "passwordSalt", "mustChangePassword", "createdAt", "updatedAt"]
+    },
+    "AllowedUser": {
+      "title": "AllowedUser",
+      "description": "Allowlisted Google account email authorized by the Super Admin to sign into ChronosPlan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 3, "maxLength": 320 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 320 },
+        "role": { "type": "string", "enum": ["user", "super_admin"] },
+        "enabled": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "addedBy": { "type": "string", "minLength": 3, "maxLength": 320 },
+        "superAdminEmail": { "type": "string", "minLength": 3, "maxLength": 320 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "email", "role", "enabled", "addedBy", "createdAt", "updatedAt"]
+    },
+    "MonthlyGoalItem": {
+      "title": "MonthlyGoalItem",
+      "description": "User's monthly goal for a specific year and month across a 12-month planning period.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "year": { "type": "number" },
+        "month": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "description": { "type": "string", "maxLength": 5000 },
+        "category": { "type": "string", "enum": ["career", "health", "finance", "learning", "personal", "project", "other"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["not_started", "in_progress", "completed", "paused"] },
+        "progress": { "type": "number" },
+        "targetValue": { "type": "number" },
+        "currentValue": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "milestones": { "type": "array" },
+        "color": { "type": "string", "maxLength": 40 },
+        "company": { "type": "string", "maxLength": 120 },
+        "seriesId": { "type": "string", "maxLength": 128 },
+        "spanLabel": { "type": "string", "maxLength": 80 },
+        "sourceGoalId": { "type": "string", "maxLength": 128 },
+        "richDescription": { "type": "string", "maxLength": 50000 },
+        "ratingScaleId": { "type": "string", "maxLength": 128 },
+        "ratingScaleName": { "type": "string", "maxLength": 100 },
+        "ratingMode": { "type": "string", "enum": ["stars", "numeric", "labels"] },
+        "ratingMax": { "type": "number" },
+        "ratingLevels": { "type": "array" },
+        "ratingValue": { "type": "number" },
+        "ratingLabel": { "type": "string", "maxLength": 60 },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "year", "month", "title", "category", "priority", "status", "progress", "createdAt", "updatedAt"]
+    },
+    "RatingScaleItem": {
+      "title": "RatingScaleItem",
+      "description": "User-defined custom rating scale for goals and monthly evaluations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "mode": { "type": "string", "enum": ["stars", "numeric", "labels"] },
+        "maxValue": { "type": "number" },
+        "levels": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "mode", "maxValue", "levels", "createdAt", "updatedAt"]
+    },
+    "GoalDefinitionItem": {
+      "title": "GoalDefinitionItem",
+      "description": "Standalone goal definition with WYSIWYG rich text and custom rating that can be associated to any month(s).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "richContent": { "type": "string", "maxLength": 50000 },
+        "company": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "enum": ["career", "health", "finance", "learning", "personal", "project", "other"] },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "ratingScaleId": { "type": "string", "maxLength": 128 },
+        "ratingScaleName": { "type": "string", "maxLength": 100 },
+        "ratingMode": { "type": "string", "enum": ["stars", "numeric", "labels"] },
+        "ratingMax": { "type": "number" },
+        "ratingLevels": { "type": "array" },
+        "ratingValue": { "type": "number" },
+        "ratingLabel": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "richContent", "category", "priority", "createdAt", "updatedAt"]
+    },
+    "ArchivedItem": {
+      "title": "ArchivedItem",
+      "description": "Soft-deleted item staged in the user's Archive before restoration or permanent deletion.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entityType": {
+          "type": "string",
+          "enum": ["event", "task", "note", "tag", "prompt", "birthday", "contact", "subscription", "project", "work_chunk", "project_task", "monthly_goal", "goal_definition", "rating_scale", "timer", "todo"]
+        },
+        "originalId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "archivedAt": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "itemData": { "type": "object" },
+        "relatedChunks": { "type": "array" },
+        "relatedTasks": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "entityType", "originalId", "title", "archivedAt", "itemData", "createdAt", "updatedAt"]
+    },
+    "TodoItem": {
+      "title": "TodoItem",
+      "description": "Quick or long-form todo item with rich details, due date, priority, tags, and subtasks.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "details": { "type": "string", "maxLength": 50000 },
+        "todoType": { "type": "string", "enum": ["quick", "long"] },
+        "completed": { "type": "boolean" },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "dueTime": { "type": "string", "maxLength": 16 },
+        "pinned": { "type": "boolean" },
+        "tags": { "type": "array" },
+        "subtasks": { "type": "array" },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "title", "todoType", "completed", "priority", "pinned", "tags", "subtasks", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile isolated to the owner."
+    },
+    "/users/{userId}/tags/{tagId}": {
+      "schema": { "$ref": "#/entities/CustomTag" },
+      "description": "User's custom tags and alert sounds."
+    },
+    "/users/{userId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "User's calendar events and appointments."
+    },
+    "/users/{userId}/prompts/{promptId}": {
+      "schema": { "$ref": "#/entities/PromptItem" },
+      "description": "User's saved prompt templates."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/TaskItem" },
+      "description": "User's Kanban and quick tasks."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/NoteItem" },
+      "description": "User's sticky notes and rich-text documents."
+    },
+    "/users/{userId}/birthdays/{birthdayId}": {
+      "schema": { "$ref": "#/entities/BirthdayItem" },
+      "description": "User's birthday reminders."
+    },
+    "/users/{userId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/ContactItem" },
+      "description": "User's private contacts directory."
+    },
+    "/users/{userId}/subscriptions/{subscriptionId}": {
+      "schema": { "$ref": "#/entities/SubscriptionItem" },
+      "description": "User's subscription & billing monitors."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ProjectItem" },
+      "description": "User's projects with objectives, timeline spans, archival state, and due reminders."
+    },
+    "/users/{userId}/workChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/WorkChunkItem" },
+      "description": "Ordered project Work Chunks belonging to a parent project."
+    },
+    "/users/{userId}/projectTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ProjectTaskItem" },
+      "description": "Project tasks belonging to a Work Chunk with subtasks, time limits, real-time clocks, and completion timestamps."
+    },
+    "/users/{userId}/monthlyGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/MonthlyGoalItem" },
+      "description": "User's 12-month period goals with progress tracking, WYSIWYG notes, custom ratings, and milestones."
+    },
+    "/users/{userId}/ratingScales/{scaleId}": {
+      "schema": { "$ref": "#/entities/RatingScaleItem" },
+      "description": "User-defined custom rating scales for goals."
+    },
+    "/users/{userId}/goalDefinitions/{goalDefId}": {
+      "schema": { "$ref": "#/entities/GoalDefinitionItem" },
+      "description": "User's standalone goal library with WYSIWYG rich content and ratings associated to monthly goals."
+    },
+    "/users/{userId}/archive/{archiveId}": {
+      "schema": { "$ref": "#/entities/ArchivedItem" },
+      "description": "User's soft-deleted items archive for restoration or permanent deletion."
+    },
+    "/users/{userId}/timers/{timerId}": {
+      "schema": { "$ref": "#/entities/TimerItem" },
+      "description": "User's cloud-synced countdown timers."
+    },
+    "/users/{userId}/todos/{todoId}": {
+      "schema": { "$ref": "#/entities/TodoItem" },
+      "description": "User's quick and long-form todo items with subtasks and detailed notes."
+    },
+    "/users/{userId}/outlookSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/OutlookConfig" },
+      "description": "User's Outlook monitoring configuration."
+    },
+    "/users/{userId}/outlookMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/OutlookMessage" },
+      "description": "User's Outlook monitored messages."
+    },
+    "/systemConfig/{configId}": {
+      "schema": { "$ref": "#/entities/SystemSuperAdminConfig" },
+      "description": "Super Admin security configuration document (accessible exclusively to Super Admin)."
+    },
+    "/allowedUsers/{emailId}": {
+      "schema": { "$ref": "#/entities/AllowedUser" },
+      "description": "Super Admin-managed allowlist of Google account emails permitted to access ChronosPlan."
+    }
+  }
+}

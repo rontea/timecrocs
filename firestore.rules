@@ -1,0 +1,937 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connectivity probe endpoint (non-existent doc checked on boot)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // --- Shared Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && 'firebase' in request.auth.token
+        && 'sign_in_provider' in request.auth.token.firebase
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function isBootstrapOwner() {
+      return isVerified()
+        && 'email' in request.auth.token
+        && request.auth.token.email.lower() == 'izafelion@gmail.com';
+    }
+
+    function isConfiguredSuperAdmin() {
+      return isVerified()
+        && 'email' in request.auth.token
+        && exists(/databases/$(database)/documents/systemConfig/superAdmin)
+        && get(/databases/$(database)/documents/systemConfig/superAdmin).data.adminEmail == request.auth.token.email.lower();
+    }
+
+    function isSuperAdmin() {
+      return isBootstrapOwner() || isConfiguredSuperAdmin();
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string
+        && id.size() >= 3
+        && id.size() <= 320
+        && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function isAllowedUser() {
+      return isVerified() && (
+        isSuperAdmin()
+        || (
+          'email' in request.auth.token
+          && exists(/databases/$(database)/documents/allowedUsers/$(request.auth.token.email.lower()))
+          && get(/databases/$(database)/documents/allowedUsers/$(request.auth.token.email.lower())).data.enabled == true
+        )
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isAllowedOwner(userId) {
+      return isOwner(userId);
+    }
+
+    function isOwnerCreate(userId, docId) {
+      return isAllowedOwner(userId)
+        && isValidId(docId)
+        && incoming().id == docId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+    }
+
+    function isOwnerUpdate(userId, docId) {
+      return isAllowedOwner(userId)
+        && isValidId(docId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalStringBounded(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is int || data[key] is float);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isBoundedStringArray(list, maxSize, maxItemLen) {
+      return list is list
+        && list.size() <= maxSize
+        && (list.size() == 0 || (list[0] is string && list[0].size() <= maxItemLen));
+    }
+
+    function isValidPriority(val) {
+      return val in ['low', 'medium', 'high', 'urgent'];
+    }
+
+    function isValidRecurrence(val) {
+      return val in ['none', 'daily', 'workdays', 'weekly', 'biweekly', 'monthly', 'yearly'];
+    }
+
+    function isValidEventStatus(val) {
+      return val in ['todo', 'scheduled', 'in_progress', 'completed', 'archived'];
+    }
+
+    function isValidArchiveEntityType(val) {
+      return val in [
+        'event',
+        'task',
+        'note',
+        'tag',
+        'prompt',
+        'birthday',
+        'contact',
+        'subscription',
+        'project',
+        'work_chunk',
+        'project_task',
+        'monthly_goal',
+        'goal_definition',
+        'rating_scale',
+        'timer',
+        'todo'
+      ];
+    }
+
+    function isValidSubtaskList(list) {
+      return list is list
+        && list.size() <= 100
+        && (list.size() == 0 || (
+          list[0] is map
+          && list[0].keys().hasAll(['id', 'title', 'completed'])
+          && list[0].keys().hasOnly(['id', 'title', 'completed'])
+          && isValidId(list[0].id)
+          && isStringBounded(list[0].title, 1, 300)
+          && list[0].completed is bool
+        ));
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && isOptionalStringBounded(data, 'email', 320)
+        && isOptionalStringBounded(data, 'displayName', 200)
+        && isOptionalStringBounded(data, 'photoURL', 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTag(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'color', 'soundType', 'notificationLeadMinutes', 'priority', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'color', 'soundType', 'notificationLeadMinutes', 'priority', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.name, 1, 100)
+        && isStringBounded(data.color, 1, 40)
+        && isStringBounded(data.soundType, 1, 40)
+        && (data.notificationLeadMinutes is int || data.notificationLeadMinutes is float)
+        && data.notificationLeadMinutes >= 0 && data.notificationLeadMinutes <= 10080
+        && isValidPriority(data.priority)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvent(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'description', 'startTime', 'endTime', 'timezone', 'isAllDay', 'recurrence', 'status', 'kanbanOrder', 'tagIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'description', 'startTime', 'endTime', 'timezone', 'isAllDay', 'recurrence', 'recurUntil', 'status', 'location', 'kanbanOrder', 'tagIds', 'contactIds', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.title, 1, 300)
+        && isStringBounded(data.description, 0, 10000)
+        && isStringBounded(data.startTime, 1, 64)
+        && isStringBounded(data.endTime, 1, 64)
+        && isStringBounded(data.timezone, 1, 100)
+        && data.isAllDay is bool
+        && isValidRecurrence(data.recurrence)
+        && isOptionalStringBounded(data, 'recurUntil', 64)
+        && isValidEventStatus(data.status)
+        && isOptionalStringBounded(data, 'location', 500)
+        && (data.kanbanOrder is int || data.kanbanOrder is float)
+        && isBoundedStringArray(data.tagIds, 50, 128)
+        && (!('contactIds' in data) || isBoundedStringArray(data.contactIds, 50, 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrompt(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'systemPrompt', 'userTest', 'category', 'tags', 'usageCount', 'favorite', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'systemPrompt', 'userTest', 'category', 'tags', 'usageCount', 'favorite', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.title, 1, 300)
+        && isStringBounded(data.systemPrompt, 0, 20000)
+        && isStringBounded(data.userTest, 0, 20000)
+        && isStringBounded(data.category, 0, 100)
+        && isBoundedStringArray(data.tags, 50, 100)
+        && (data.usageCount is int || data.usageCount is float)
+        && data.favorite is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'status', 'priority', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'dueDate', 'status', 'tagId', 'priority', 'notes', 'recurrence', 'completedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.title, 1, 300)
+        && isOptionalStringBounded(data, 'dueDate', 64)
+        && isValidEventStatus(data.status)
+        && isOptionalStringBounded(data, 'tagId', 128)
+        && isValidPriority(data.priority)
+        && isOptionalStringBounded(data, 'notes', 10000)
+        && (!('recurrence' in data) || isValidRecurrence(data.recurrence))
+        && isOptionalStringBounded(data, 'completedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNote(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'content', 'type', 'color', 'pinned', 'tags', 'archived', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'content', 'type', 'color', 'pinned', 'tags', 'contactIds', 'archived', 'posX', 'posY', 'width', 'height', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.title, 1, 300)
+        && isStringBounded(data.content, 0, 100000)
+        && data.type in ['document', 'sticky']
+        && data.color in ['yellow', 'green', 'blue', 'pink', 'purple', 'orange', 'dark']
+        && data.pinned is bool
+        && isBoundedStringArray(data.tags, 50, 100)
+        && (!('contactIds' in data) || isBoundedStringArray(data.contactIds, 50, 128))
+        && data.archived is bool
+        && isOptionalNumber(data, 'posX')
+        && isOptionalNumber(data, 'posY')
+        && isOptionalNumber(data, 'width')
+        && isOptionalNumber(data, 'height')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBirthday(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'birthDate', 'relationship', 'leadDays', 'soundAlert', 'soundType', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'birthDate', 'birthYear', 'relationship', 'notes', 'leadDays', 'soundAlert', 'soundType', 'calendarEventId', 'contactId', 'wishedYear', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.name, 1, 200)
+        && isStringBounded(data.birthDate, 1, 32)
+        && isOptionalNumber(data, 'birthYear')
+        && data.relationship in ['family', 'friend', 'colleague', 'partner', 'vip', 'other']
+        && isOptionalStringBounded(data, 'notes', 5000)
+        && (data.leadDays is int || data.leadDays is float)
+        && data.soundAlert is bool
+        && isStringBounded(data.soundType, 1, 40)
+        && isOptionalStringBounded(data, 'calendarEventId', 128)
+        && isOptionalStringBounded(data, 'contactId', 128)
+        && isOptionalNumber(data, 'wishedYear')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidContact(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'category', 'tags', 'favorite', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'email', 'phone', 'company', 'role', 'category', 'birthday', 'birthYear', 'address', 'notes', 'avatarColor', 'tags', 'favorite', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.name, 1, 200)
+        && isOptionalStringBounded(data, 'email', 320)
+        && isOptionalStringBounded(data, 'phone', 64)
+        && isOptionalStringBounded(data, 'company', 200)
+        && isOptionalStringBounded(data, 'role', 200)
+        && data.category in ['client', 'colleague', 'friend', 'family', 'partner', 'vip', 'vendor', 'other']
+        && isOptionalStringBounded(data, 'birthday', 32)
+        && isOptionalNumber(data, 'birthYear')
+        && isOptionalStringBounded(data, 'address', 500)
+        && isOptionalStringBounded(data, 'notes', 10000)
+        && isOptionalStringBounded(data, 'avatarColor', 40)
+        && isBoundedStringArray(data.tags, 50, 100)
+        && data.favorite is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubscription(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'cost', 'currency', 'billingCycle', 'nextBillingDate', 'status', 'category', 'autoRenew', 'reminderDays', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'vendor', 'cost', 'currency', 'billingCycle', 'nextBillingDate', 'startDate', 'status', 'category', 'autoRenew', 'cancelBeforeRenewal', 'attentionDate', 'attentionNote', 'reminderDays', 'paymentMethod', 'url', 'notes', 'color', 'calendarEventId', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.name, 1, 200)
+        && isOptionalStringBounded(data, 'vendor', 200)
+        && (data.cost is int || data.cost is float) && data.cost >= 0
+        && isStringBounded(data.currency, 1, 16)
+        && data.billingCycle in ['weekly', 'monthly', 'quarterly', 'yearly']
+        && isStringBounded(data.nextBillingDate, 1, 32)
+        && isOptionalStringBounded(data, 'startDate', 32)
+        && data.status in ['active', 'trial', 'paused', 'cancelled']
+        && data.category in ['software', 'cloud', 'media', 'productivity', 'finance', 'security', 'utilities', 'other']
+        && data.autoRenew is bool
+        && isOptionalBool(data, 'cancelBeforeRenewal')
+        && isOptionalStringBounded(data, 'attentionDate', 32)
+        && isOptionalStringBounded(data, 'attentionNote', 500)
+        && (data.reminderDays is int || data.reminderDays is float) && data.reminderDays >= 0
+        && isOptionalStringBounded(data, 'paymentMethod', 200)
+        && isOptionalStringBounded(data, 'url', 1000)
+        && isOptionalStringBounded(data, 'notes', 5000)
+        && isOptionalStringBounded(data, 'color', 40)
+        && isOptionalStringBounded(data, 'calendarEventId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'color', 'status', 'priority', 'startDate', 'reminderDays', 'soundAlert', 'soundType', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'description', 'objectives', 'color', 'status', 'priority', 'isFreeform', 'hasDeadline', 'startDate', 'initialDueDate', 'initialDueTime', 'dueDate', 'dueTime', 'reminderDays', 'nearDeadlineMinutes', 'soundAlert', 'soundType', 'actualStartAt', 'elapsedSeconds', 'timerStartedAtMs', 'archived', 'archivedAt', 'completedAt', 'reopenedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.name, 1, 200)
+        && isOptionalStringBounded(data, 'description', 5000)
+        && (!('objectives' in data) || isBoundedStringArray(data.objectives, 20, 300))
+        && isStringBounded(data.color, 1, 40)
+        && data.status in ['planning', 'active', 'on_hold', 'completed']
+        && isValidPriority(data.priority)
+        && isOptionalBool(data, 'isFreeform')
+        && isOptionalBool(data, 'hasDeadline')
+        && isStringBounded(data.startDate, 1, 32)
+        && isOptionalStringBounded(data, 'initialDueDate', 32)
+        && isOptionalStringBounded(data, 'initialDueTime', 16)
+        && isOptionalStringBounded(data, 'dueDate', 32)
+        && isOptionalStringBounded(data, 'dueTime', 16)
+        && (data.reminderDays is int || data.reminderDays is float) && data.reminderDays >= 0
+        && (!('nearDeadlineMinutes' in data) || ((data.nearDeadlineMinutes is int || data.nearDeadlineMinutes is float) && data.nearDeadlineMinutes >= 0 && data.nearDeadlineMinutes <= 10080))
+        && data.soundAlert is bool
+        && isStringBounded(data.soundType, 1, 40)
+        && isOptionalStringBounded(data, 'actualStartAt', 64)
+        && (!('elapsedSeconds' in data) || ((data.elapsedSeconds is int || data.elapsedSeconds is float) && data.elapsedSeconds >= 0))
+        && isOptionalNumber(data, 'timerStartedAtMs')
+        && isOptionalBool(data, 'archived')
+        && isOptionalStringBounded(data, 'archivedAt', 64)
+        && isOptionalStringBounded(data, 'completedAt', 64)
+        && isOptionalStringBounded(data, 'reopenedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkChunk(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'projectId', 'title', 'status', 'priority', 'startDate', 'targetEndDate', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'projectId', 'title', 'description', 'status', 'priority', 'startDate', 'targetEndDate', 'dependencies', 'sortOrder', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isValidId(data.projectId)
+        && isStringBounded(data.title, 1, 200)
+        && isOptionalStringBounded(data, 'description', 5000)
+        && data.status in ['todo', 'in_progress', 'blocked', 'completed']
+        && isValidPriority(data.priority)
+        && isStringBounded(data.startDate, 1, 32)
+        && isStringBounded(data.targetEndDate, 1, 32)
+        && (!('dependencies' in data) || isBoundedStringArray(data.dependencies, 30, 128))
+        && (data.sortOrder is int || data.sortOrder is float) && data.sortOrder >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProjectTask(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'projectId', 'title', 'phase', 'status', 'priority', 'scheduledDate', 'scheduledTime', 'timeLimitMinutes', 'elapsedSeconds', 'reminderMinutesBefore', 'orderIndex', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'projectId', 'workChunkId', 'title', 'description', 'phase', 'status', 'priority', 'scheduledDate', 'scheduledTime', 'dueDate', 'dueTime', 'timeLimitMinutes', 'elapsedSeconds', 'timerStartedAtMs', 'timeLimitAlerted', 'reminderMinutesBefore', 'orderIndex', 'subtasks', 'actualStartAt', 'completedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isValidId(data.projectId)
+        && (!('workChunkId' in data) || isValidId(data.workChunkId))
+        && isStringBounded(data.title, 1, 300)
+        && isOptionalStringBounded(data, 'description', 5000)
+        && isStringBounded(data.phase, 1, 150)
+        && data.status in ['todo', 'in_progress', 'done']
+        && isValidPriority(data.priority)
+        && isStringBounded(data.scheduledDate, 1, 32)
+        && isStringBounded(data.scheduledTime, 1, 16)
+        && isOptionalStringBounded(data, 'dueDate', 32)
+        && isOptionalStringBounded(data, 'dueTime', 16)
+        && (data.timeLimitMinutes is int || data.timeLimitMinutes is float) && data.timeLimitMinutes >= 1
+        && (data.elapsedSeconds is int || data.elapsedSeconds is float) && data.elapsedSeconds >= 0
+        && isOptionalNumber(data, 'timerStartedAtMs')
+        && isOptionalBool(data, 'timeLimitAlerted')
+        && (data.reminderMinutesBefore is int || data.reminderMinutesBefore is float) && data.reminderMinutesBefore >= 0
+        && (data.orderIndex is int || data.orderIndex is float)
+        && (!('subtasks' in data) || isValidSubtaskList(data.subtasks))
+        && isOptionalStringBounded(data, 'actualStartAt', 64)
+        && isOptionalStringBounded(data, 'completedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMonthlyGoal(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'year', 'month', 'title', 'category', 'priority', 'status', 'progress', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'year', 'month', 'title', 'description', 'category', 'priority', 'status', 'progress', 'targetValue', 'currentValue', 'unit', 'milestones', 'color', 'company', 'seriesId', 'spanLabel', 'sourceGoalId', 'richDescription', 'ratingScaleId', 'ratingScaleName', 'ratingMode', 'ratingMax', 'ratingLevels', 'ratingValue', 'ratingLabel', 'completedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && (data.year is int || data.year is float) && data.year >= 2000 && data.year <= 2100
+        && (data.month is int || data.month is float) && data.month >= 1 && data.month <= 12
+        && isStringBounded(data.title, 1, 300)
+        && isOptionalStringBounded(data, 'description', 5000)
+        && data.category in ['career', 'health', 'finance', 'learning', 'personal', 'project', 'other']
+        && isValidPriority(data.priority)
+        && data.status in ['not_started', 'in_progress', 'completed', 'paused']
+        && (data.progress is int || data.progress is float) && data.progress >= 0 && data.progress <= 100
+        && isOptionalNumber(data, 'targetValue')
+        && isOptionalNumber(data, 'currentValue')
+        && isOptionalStringBounded(data, 'unit', 40)
+        && (!('milestones' in data) || isBoundedStringArray(data.milestones, 20, 200))
+        && isOptionalStringBounded(data, 'color', 40)
+        && isOptionalStringBounded(data, 'company', 120)
+        && isOptionalStringBounded(data, 'seriesId', 128)
+        && isOptionalStringBounded(data, 'spanLabel', 80)
+        && isOptionalStringBounded(data, 'sourceGoalId', 128)
+        && isOptionalStringBounded(data, 'richDescription', 50000)
+        && isOptionalStringBounded(data, 'ratingScaleId', 128)
+        && isOptionalStringBounded(data, 'ratingScaleName', 100)
+        && (!('ratingMode' in data) || data.ratingMode in ['stars', 'numeric', 'labels'])
+        && (!('ratingMax' in data) || ((data.ratingMax is int || data.ratingMax is float) && data.ratingMax >= 2 && data.ratingMax <= 100))
+        && (!('ratingLevels' in data) || isBoundedStringArray(data.ratingLevels, 20, 60))
+        && (!('ratingValue' in data) || ((data.ratingValue is int || data.ratingValue is float) && data.ratingValue >= 0 && data.ratingValue <= 100))
+        && isOptionalStringBounded(data, 'ratingLabel', 60)
+        && isOptionalStringBounded(data, 'completedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRatingScale(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'mode', 'maxValue', 'levels', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'mode', 'maxValue', 'levels', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.name, 1, 100)
+        && data.mode in ['stars', 'numeric', 'labels']
+        && (data.maxValue is int || data.maxValue is float) && data.maxValue >= 2 && data.maxValue <= 100
+        && isBoundedStringArray(data.levels, 20, 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGoalDefinition(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'richContent', 'category', 'priority', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'richContent', 'company', 'category', 'priority', 'ratingScaleId', 'ratingScaleName', 'ratingMode', 'ratingMax', 'ratingLevels', 'ratingValue', 'ratingLabel', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.title, 1, 300)
+        && isStringBounded(data.richContent, 0, 50000)
+        && isOptionalStringBounded(data, 'company', 120)
+        && data.category in ['career', 'health', 'finance', 'learning', 'personal', 'project', 'other']
+        && isValidPriority(data.priority)
+        && isOptionalStringBounded(data, 'ratingScaleId', 128)
+        && isOptionalStringBounded(data, 'ratingScaleName', 100)
+        && (!('ratingMode' in data) || data.ratingMode in ['stars', 'numeric', 'labels'])
+        && (!('ratingMax' in data) || ((data.ratingMax is int || data.ratingMax is float) && data.ratingMax >= 2 && data.ratingMax <= 100))
+        && (!('ratingLevels' in data) || isBoundedStringArray(data.ratingLevels, 20, 60))
+        && (!('ratingValue' in data) || ((data.ratingValue is int || data.ratingValue is float) && data.ratingValue >= 0 && data.ratingValue <= 100))
+        && isOptionalStringBounded(data, 'ratingLabel', 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArchivedItem(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'entityType', 'originalId', 'title', 'archivedAt', 'itemData', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'entityType', 'originalId', 'title', 'summary', 'archivedAt', 'itemData', 'relatedChunks', 'relatedTasks', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isValidArchiveEntityType(data.entityType)
+        && isValidId(data.originalId)
+        && isStringBounded(data.title, 1, 300)
+        && isOptionalStringBounded(data, 'summary', 500)
+        && isStringBounded(data.archivedAt, 1, 64)
+        && data.itemData is map
+        && data.itemData.keys().size() >= 1
+        && data.itemData.keys().size() <= 40
+        && (!('relatedChunks' in data) || (
+          data.relatedChunks is list
+          && data.relatedChunks.size() <= 100
+          && (data.relatedChunks.size() == 0 || data.relatedChunks[0] is map)
+        ))
+        && (!('relatedTasks' in data) || (
+          data.relatedTasks is list
+          && data.relatedTasks.size() <= 200
+          && (data.relatedTasks.size() == 0 || data.relatedTasks[0] is map)
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTimer(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'label', 'durationSeconds', 'remainingSeconds', 'status', 'soundType', 'repeatAlarm', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'label', 'durationSeconds', 'remainingSeconds', 'status', 'endTimeMs', 'soundType', 'repeatAlarm', 'completedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.label, 1, 200)
+        && (data.durationSeconds is int || data.durationSeconds is float) && data.durationSeconds >= 0
+        && (data.remainingSeconds is int || data.remainingSeconds is float) && data.remainingSeconds >= 0
+        && data.status in ['idle', 'running', 'paused', 'completed']
+        && isOptionalNumber(data, 'endTimeMs')
+        && isStringBounded(data.soundType, 1, 40)
+        && data.repeatAlarm is bool
+        && isOptionalStringBounded(data, 'completedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTodo(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'todoType', 'completed', 'priority', 'pinned', 'tags', 'subtasks', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'details', 'todoType', 'completed', 'priority', 'dueDate', 'dueTime', 'pinned', 'tags', 'subtasks', 'completedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.title, 1, 300)
+        && isOptionalStringBounded(data, 'details', 50000)
+        && data.todoType in ['quick', 'long']
+        && data.completed is bool
+        && isValidPriority(data.priority)
+        && isOptionalStringBounded(data, 'dueDate', 32)
+        && isOptionalStringBounded(data, 'dueTime', 16)
+        && data.pinned is bool
+        && isBoundedStringArray(data.tags, 30, 60)
+        && isValidSubtaskList(data.subtasks)
+        && isOptionalStringBounded(data, 'completedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOutlookSetting(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'isConnected', 'pollIntervalSeconds', 'soundAlert', 'soundType', 'filterUrgentOnly', 'autoExtractEvents', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'isConnected', 'accountEmail', 'accountName', 'pollIntervalSeconds', 'soundAlert', 'soundType', 'filterUrgentOnly', 'autoExtractEvents', 'lastChecked', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.isConnected is bool
+        && isOptionalStringBounded(data, 'accountEmail', 320)
+        && isOptionalStringBounded(data, 'accountName', 200)
+        && (data.pollIntervalSeconds is int || data.pollIntervalSeconds is float) && data.pollIntervalSeconds >= 5
+        && data.soundAlert is bool
+        && isStringBounded(data.soundType, 1, 40)
+        && data.filterUrgentOnly is bool
+        && data.autoExtractEvents is bool
+        && isOptionalStringBounded(data, 'lastChecked', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOutlookMessage(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'subject', 'senderName', 'senderEmail', 'preview', 'receivedDateTime', 'importance', 'isRead', 'hasAttachments', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'subject', 'senderName', 'senderEmail', 'preview', 'receivedDateTime', 'importance', 'isRead', 'hasAttachments', 'webLink', 'category', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && isStringBounded(data.subject, 1, 500)
+        && isStringBounded(data.senderName, 0, 200)
+        && isStringBounded(data.senderEmail, 0, 320)
+        && isStringBounded(data.preview, 0, 5000)
+        && isStringBounded(data.receivedDateTime, 1, 64)
+        && data.importance in ['low', 'normal', 'high']
+        && data.isRead is bool
+        && data.hasAttachments is bool
+        && isOptionalStringBounded(data, 'webLink', 2000)
+        && (!('category' in data) || data.category in ['meeting', 'urgent', 'general', 'task'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSuperAdminConfig(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'adminEmail', 'username', 'passwordHash', 'passwordSalt', 'mustChangePassword', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'adminEmail', 'username', 'passwordHash', 'passwordSalt', 'mustChangePassword', 'adminPortalInitialized', 'passwordChangedAt', 'createdAt', 'updatedAt'])
+        && data.id == 'superAdmin'
+        && isValidId(data.ownerId)
+        && isValidEmailId(data.adminEmail)
+        && isStringBounded(data.username, 1, 64)
+        && isStringBounded(data.passwordHash, 32, 256)
+        && isStringBounded(data.passwordSalt, 16, 128)
+        && data.mustChangePassword is bool
+        && isOptionalBool(data, 'adminPortalInitialized')
+        && isOptionalStringBounded(data, 'passwordChangedAt', 64)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAllowedUser(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'email', 'role', 'enabled', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'email', 'role', 'enabled', 'notes', 'addedBy', 'superAdminEmail', 'createdAt', 'updatedAt'])
+        && isValidEmailId(data.id)
+        && isValidEmailId(data.email)
+        && data.id == data.email
+        && isValidId(data.ownerId)
+        && data.role in ['user', 'super_admin']
+        && data.enabled is bool
+        && isOptionalStringBounded(data, 'notes', 500)
+        && isStringBounded(data.addedBy, 3, 320)
+        && (!('superAdminEmail' in data) || isValidEmailId(data.superAdminEmail))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- System Super Admin Configuration (Exclusive to Super Admin) ---
+    match /systemConfig/{configId} {
+      allow get: if isSuperAdmin() && configId == 'superAdmin';
+      allow list: if false;
+      allow create: if isBootstrapOwner()
+        && configId == 'superAdmin'
+        && isValidSuperAdminConfig(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && configId == 'superAdmin'
+        && isValidSuperAdminConfig(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && (isBootstrapOwner() || incoming().adminEmail == existing().adminEmail)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['adminEmail', 'username', 'passwordHash', 'passwordSalt', 'mustChangePassword', 'adminPortalInitialized', 'passwordChangedAt', 'updatedAt']);
+      allow delete: if isSuperAdmin() && configId == 'superAdmin';
+    }
+
+    // --- Allowed Google Users Allowlist (Managed by Super Admin) ---
+    match /allowedUsers/{emailId} {
+      allow get: if isSuperAdmin()
+        || (isVerified() && 'email' in request.auth.token && isValidEmailId(emailId) && emailId == request.auth.token.email.lower());
+      allow list: if isVerified()
+        && 'email' in request.auth.token
+        && (
+          (request.auth.token.email.lower() == 'izafelion@gmail.com' && resource.data.role in ['user', 'super_admin'])
+          || ('superAdminEmail' in resource.data && resource.data.superAdminEmail == request.auth.token.email.lower())
+        );
+      allow create: if isSuperAdmin()
+        && isValidEmailId(emailId)
+        && isValidAllowedUser(incoming())
+        && incoming().id == emailId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSuperAdmin()
+        && isValidEmailId(emailId)
+        && isValidAllowedUser(incoming())
+        && incoming().id == existing().id
+        && incoming().email == existing().email
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'enabled', 'notes', 'superAdminEmail', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidEmailId(emailId);
+    }
+
+    // --- User Root Profile (PII Isolated to Owner & Allowlist Gated) ---
+    match /users/{userId} {
+      allow get: if isAllowedOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isAllowedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAllowedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt']);
+      allow delete: if isAllowedOwner(userId) && isValidId(userId);
+
+      // --- Tags ---
+      match /tags/{tagId} {
+        allow get: if isAllowedOwner(userId) && isValidId(tagId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, tagId) && isValidTag(incoming());
+        allow update: if isOwnerUpdate(userId, tagId) && isValidTag(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'color', 'soundType', 'notificationLeadMinutes', 'priority', 'updatedAt']);
+        allow delete: if isAllowedOwner(userId) && isValidId(tagId);
+      }
+
+      // --- Calendar Events ---
+      match /events/{eventId} {
+        allow get: if isAllowedOwner(userId) && isValidId(eventId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, eventId) && isValidEvent(incoming());
+        allow update: if isOwnerUpdate(userId, eventId) && isValidEvent(incoming())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'kanbanOrder', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'startTime', 'endTime', 'timezone', 'isAllDay', 'recurrence', 'recurUntil', 'status', 'location', 'kanbanOrder', 'tagIds', 'contactIds', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(eventId);
+      }
+
+      // --- Prompts ---
+      match /prompts/{promptId} {
+        allow get: if isAllowedOwner(userId) && isValidId(promptId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, promptId) && isValidPrompt(incoming());
+        allow update: if isOwnerUpdate(userId, promptId) && isValidPrompt(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'systemPrompt', 'userTest', 'category', 'tags', 'usageCount', 'favorite', 'updatedAt']);
+        allow delete: if isAllowedOwner(userId) && isValidId(promptId);
+      }
+
+      // --- Tasks ---
+      match /tasks/{taskId} {
+        allow get: if isAllowedOwner(userId) && isValidId(taskId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, taskId) && isValidTask(incoming());
+        allow update: if isOwnerUpdate(userId, taskId) && isValidTask(incoming())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dueDate', 'status', 'tagId', 'priority', 'notes', 'recurrence', 'completedAt', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(taskId);
+      }
+
+      // --- Notes & Stickies ---
+      match /notes/{noteId} {
+        allow get: if isAllowedOwner(userId) && isValidId(noteId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, noteId) && isValidNote(incoming());
+        allow update: if isOwnerUpdate(userId, noteId) && isValidNote(incoming())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'archived', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'type', 'color', 'pinned', 'tags', 'contactIds', 'archived', 'posX', 'posY', 'width', 'height', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(noteId);
+      }
+
+      // --- Birthdays ---
+      match /birthdays/{birthdayId} {
+        allow get: if isAllowedOwner(userId) && isValidId(birthdayId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, birthdayId) && isValidBirthday(incoming());
+        allow update: if isOwnerUpdate(userId, birthdayId) && isValidBirthday(incoming())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['wishedYear', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'birthDate', 'birthYear', 'relationship', 'notes', 'leadDays', 'soundAlert', 'soundType', 'calendarEventId', 'contactId', 'wishedYear', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(birthdayId);
+      }
+
+      // --- Contacts (PII Isolated to Owner) ---
+      match /contacts/{contactId} {
+        allow get: if isAllowedOwner(userId) && isValidId(contactId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, contactId) && isValidContact(incoming());
+        allow update: if isOwnerUpdate(userId, contactId) && isValidContact(incoming())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['favorite', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'company', 'role', 'category', 'birthday', 'birthYear', 'address', 'notes', 'avatarColor', 'tags', 'favorite', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(contactId);
+      }
+
+      // --- Subscriptions ---
+      match /subscriptions/{subscriptionId} {
+        allow get: if isAllowedOwner(userId) && isValidId(subscriptionId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, subscriptionId) && isValidSubscription(incoming());
+        allow update: if isOwnerUpdate(userId, subscriptionId) && isValidSubscription(incoming())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['nextBillingDate', 'status', 'autoRenew', 'cancelBeforeRenewal', 'attentionDate', 'attentionNote', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'vendor', 'cost', 'currency', 'billingCycle', 'nextBillingDate', 'startDate', 'status', 'category', 'autoRenew', 'cancelBeforeRenewal', 'attentionDate', 'attentionNote', 'reminderDays', 'paymentMethod', 'url', 'notes', 'color', 'calendarEventId', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(subscriptionId);
+      }
+
+      // --- Projects ---
+      match /projects/{projectId} {
+        allow get: if isAllowedOwner(userId) && isValidId(projectId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, projectId) && isValidProject(incoming());
+        allow update: if isOwnerUpdate(userId, projectId) && isValidProject(incoming())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'hasDeadline', 'initialDueDate', 'initialDueTime', 'dueDate', 'dueTime', 'nearDeadlineMinutes', 'objectives', 'actualStartAt', 'elapsedSeconds', 'timerStartedAtMs', 'completedAt', 'reopenedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'archivedAt', 'timerStartedAtMs', 'elapsedSeconds', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'objectives', 'color', 'status', 'priority', 'isFreeform', 'hasDeadline', 'startDate', 'initialDueDate', 'initialDueTime', 'dueDate', 'dueTime', 'reminderDays', 'nearDeadlineMinutes', 'soundAlert', 'soundType', 'actualStartAt', 'elapsedSeconds', 'timerStartedAtMs', 'archived', 'archivedAt', 'completedAt', 'reopenedAt', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(projectId);
+      }
+
+      // --- Work Chunks (Relational Exists Check on Parent Project) ---
+      match /workChunks/{chunkId} {
+        allow get: if isAllowedOwner(userId) && isValidId(chunkId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, chunkId)
+          && isValidWorkChunk(incoming())
+          && exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId));
+        allow update: if isOwnerUpdate(userId, chunkId)
+          && isValidWorkChunk(incoming())
+          && incoming().projectId == existing().projectId
+          && exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['sortOrder', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'status', 'priority', 'startDate', 'targetEndDate', 'dependencies', 'sortOrder', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(chunkId);
+      }
+
+      // --- Project Tasks (Relational Exists Check on Parent Project) ---
+      match /projectTasks/{taskId} {
+        allow get: if isAllowedOwner(userId) && isValidId(taskId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, taskId)
+          && isValidProjectTask(incoming())
+          && exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId));
+        allow update: if isOwnerUpdate(userId, taskId)
+          && isValidProjectTask(incoming())
+          && incoming().projectId == existing().projectId
+          && exists(/databases/$(database)/documents/users/$(userId)/projects/$(incoming().projectId))
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'actualStartAt', 'elapsedSeconds', 'timerStartedAtMs', 'timeLimitMinutes', 'timeLimitAlerted', 'completedAt', 'subtasks', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['workChunkId', 'title', 'description', 'phase', 'status', 'priority', 'scheduledDate', 'scheduledTime', 'dueDate', 'dueTime', 'timeLimitMinutes', 'elapsedSeconds', 'timerStartedAtMs', 'timeLimitAlerted', 'reminderMinutesBefore', 'orderIndex', 'subtasks', 'actualStartAt', 'completedAt', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(taskId);
+      }
+
+      // --- Monthly Goals (12-Month Roadmap) ---
+      match /monthlyGoals/{goalId} {
+        allow get: if isAllowedOwner(userId) && isValidId(goalId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, goalId) && isValidMonthlyGoal(incoming());
+        allow update: if isOwnerUpdate(userId, goalId) && isValidMonthlyGoal(incoming())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'progress', 'currentValue', 'milestones', 'ratingValue', 'ratingLabel', 'completedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['year', 'month', 'title', 'description', 'category', 'priority', 'status', 'progress', 'targetValue', 'currentValue', 'unit', 'milestones', 'color', 'company', 'seriesId', 'spanLabel', 'sourceGoalId', 'richDescription', 'ratingScaleId', 'ratingScaleName', 'ratingMode', 'ratingMax', 'ratingLevels', 'ratingValue', 'ratingLabel', 'completedAt', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(goalId);
+      }
+
+      // --- Custom Goal Rating Scales ---
+      match /ratingScales/{scaleId} {
+        allow get: if isAllowedOwner(userId) && isValidId(scaleId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, scaleId) && isValidRatingScale(incoming());
+        allow update: if isOwnerUpdate(userId, scaleId) && isValidRatingScale(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mode', 'maxValue', 'levels', 'updatedAt']);
+        allow delete: if isAllowedOwner(userId) && isValidId(scaleId);
+      }
+
+      // --- Goal Library Definitions (WYSIWYG & Ratings Associated to Months) ---
+      match /goalDefinitions/{goalDefId} {
+        allow get: if isAllowedOwner(userId) && isValidId(goalDefId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, goalDefId) && isValidGoalDefinition(incoming());
+        allow update: if isOwnerUpdate(userId, goalDefId) && isValidGoalDefinition(incoming())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['ratingValue', 'ratingLabel', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'richContent', 'company', 'category', 'priority', 'ratingScaleId', 'ratingScaleName', 'ratingMode', 'ratingMax', 'ratingLevels', 'ratingValue', 'ratingLabel', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(goalDefId);
+      }
+
+      // --- Archived Deleted Items (Staged Before Permanent Deletion) ---
+      match /archive/{archiveId} {
+        allow get: if isAllowedOwner(userId) && isValidId(archiveId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, archiveId) && isValidArchivedItem(incoming());
+        allow update: if isOwnerUpdate(userId, archiveId) && isValidArchivedItem(incoming())
+          && incoming().entityType == existing().entityType
+          && incoming().originalId == existing().originalId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'archivedAt', 'itemData', 'relatedChunks', 'relatedTasks', 'updatedAt']);
+        allow delete: if isAllowedOwner(userId) && isValidId(archiveId);
+      }
+
+      // --- Countdown Timers ---
+      match /timers/{timerId} {
+        allow get: if isAllowedOwner(userId) && isValidId(timerId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, timerId) && isValidTimer(incoming());
+        allow update: if isOwnerUpdate(userId, timerId) && isValidTimer(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'durationSeconds', 'remainingSeconds', 'status', 'endTimeMs', 'soundType', 'repeatAlarm', 'completedAt', 'updatedAt']);
+        allow delete: if isAllowedOwner(userId) && isValidId(timerId);
+      }
+
+      // --- Quick & Long Todos ---
+      match /todos/{todoId} {
+        allow get: if isAllowedOwner(userId) && isValidId(todoId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, todoId) && isValidTodo(incoming());
+        allow update: if isOwnerUpdate(userId, todoId) && isValidTodo(incoming())
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'completedAt', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['subtasks', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'details', 'todoType', 'completed', 'priority', 'dueDate', 'dueTime', 'pinned', 'tags', 'subtasks', 'completedAt', 'updatedAt'])
+          );
+        allow delete: if isAllowedOwner(userId) && isValidId(todoId);
+      }
+
+      // --- Outlook Monitor Settings & Messages ---
+      match /outlookSettings/{settingId} {
+        allow get: if isAllowedOwner(userId) && isValidId(settingId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, settingId) && isValidOutlookSetting(incoming());
+        allow update: if isOwnerUpdate(userId, settingId) && isValidOutlookSetting(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isConnected', 'accountEmail', 'accountName', 'pollIntervalSeconds', 'soundAlert', 'soundType', 'filterUrgentOnly', 'autoExtractEvents', 'lastChecked', 'updatedAt']);
+        allow delete: if isAllowedOwner(userId) && isValidId(settingId);
+      }
+
+      match /outlookMessages/{messageId} {
+        allow get: if isAllowedOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isOwnerCreate(userId, messageId) && isValidOutlookMessage(incoming());
+        allow update: if isOwnerUpdate(userId, messageId) && isValidOutlookMessage(incoming())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'category', 'importance', 'updatedAt']);
+        allow delete: if isAllowedOwner(userId) && isValidId(messageId);
+      }
+    }
+  }
+}
