@@ -7,6 +7,18 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // =========================================================================
+    // BOOTSTRAP SUPER ADMIN CONFIGURATION (Single Source of Truth)
+    // Keep blank ('') in git so no personal email is ever exposed publicly.
+    // Set via admin-config.json + `npm run rules:build` (writes gitignored
+    // firestore.local.rules), or set your lowercase Google email directly in
+    // Firebase Console -> Firestore Database -> Rules.
+    // IMPORTANT: Never put real secrets (API keys, passwords, tokens) here.
+    // =========================================================================
+    function bootstrapAdminEmail() {
+      return '';
+    }
+
     // Connectivity probe endpoint (non-existent doc checked on boot)
     match /test/connection {
       allow get: if true;
@@ -29,9 +41,8 @@ service cloud.firestore {
     function isBootstrapOwner() {
       return isVerified()
         && 'email' in request.auth.token
-        && request.auth.token.email.size() > 0
-        // Set your lowercase Google email below before deploying rules (e.g. 'you@example.com')
-        && request.auth.token.email.lower() == '';
+        && bootstrapAdminEmail().size() > 0
+        && request.auth.token.email.lower() == bootstrapAdminEmail();
     }
 
     function isConfiguredSuperAdmin() {
@@ -655,8 +666,7 @@ service cloud.firestore {
         && 'email' in request.auth.token
         && request.auth.token.email.size() > 0
         && (
-          // Set the same lowercase bootstrap Super Admin Google email here (e.g. 'you@example.com')
-          (request.auth.token.email.lower() == '' && resource.data.role in ['user', 'super_admin'])
+          (bootstrapAdminEmail().size() > 0 && request.auth.token.email.lower() == bootstrapAdminEmail() && resource.data.role in ['user', 'super_admin'])
           || ('superAdminEmail' in resource.data && resource.data.superAdminEmail == request.auth.token.email.lower())
         );
       allow create: if isSuperAdmin()

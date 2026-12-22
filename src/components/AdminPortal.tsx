@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { auth, googleProvider } from '../firebase/config.js';
+import { auth, googleProvider, FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID } from '../firebase/config.js';
 import {
   getSuperAdminConfigCloud,
   saveSuperAdminConfigCloud,
@@ -226,13 +226,34 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         setSparkSetupUsername(cfg?.username || 'superadmin');
         setAdminUsername(cfg?.username || 'superadmin');
         setPasswordChangedAt(cfg?.passwordChangedAt);
-      } catch {
+      } catch (err) {
         if (cancelled) return;
+        let rawDetail = err instanceof Error ? err.message : String(err);
+        try {
+          const parsed = JSON.parse(rawDetail) as { error?: string };
+          if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+            rawDetail = parsed.error.trim();
+          }
+        } catch {
+          // Non-JSON error message, keep as-is
+        }
+        const isPermissionDenied = /permission|insufficient/i.test(rawDetail);
+        const isDbConnectionIssue = /offline|unavailable|not-found|does not exist/i.test(rawDetail);
         setSparkIsSuperAdmin(false);
         setSparkConfig(null);
-        setSparkAuthError(
-          `${sparkUser.email} is not authorized as a Super Admin in Firestore security rules. Set "bootstrapAdminEmail" in admin-config.json, confirm firebase.json uses "rules": "firestore.local.rules", then run npm run rules:build && firebase deploy --only firestore:rules.`
-        );
+        if (isDbConnectionIssue) {
+          setSparkAuthError(
+            `Firestore connection failed (${FIREBASE_PROJECT_ID} / db: ${FIRESTORE_DATABASE_ID}): ${rawDetail}. Confirm Firestore is created and firebase-applet-config.json matches your Firebase Console database ID, then rebuild and redeploy Hosting.`
+          );
+        } else if (isPermissionDenied) {
+          setSparkAuthError(
+            `${sparkUser.email} was denied by Firestore security rules (${FIREBASE_PROJECT_ID} / db: ${FIRESTORE_DATABASE_ID}): ${rawDetail}. Set "bootstrapAdminEmail" in admin-config.json, confirm firebase.json uses "rules": "firestore.local.rules" and "database": "${FIRESTORE_DATABASE_ID}", run npm run rules:build && firebase deploy --only firestore:rules, and verify bootstrapAdminEmail() in Firebase Console → Firestore Database → Rules.`
+          );
+        } else {
+          setSparkAuthError(
+            `Failed to verify Super Admin access (${FIREBASE_PROJECT_ID} / db: ${FIRESTORE_DATABASE_ID}): ${rawDetail}`
+          );
+        }
       } finally {
         if (!cancelled) setSparkCheckingAdmin(false);
       }

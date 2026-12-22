@@ -135,12 +135,13 @@ If you are setting up timecrocs against a brand-new or self-hosted Firebase proj
    - Copy **`firebase.example.json`** → **`/firebase.json`** (`"database": "(default)"`). If deploying the Express backend on **Blaze**, add the `/api/**` Cloud Run rewrite block.
    - *(Note: Firebase Web config is public and safe in browser bundles; keep `.env`, `*.sqlite*`, and any service account JSONs private, and optionally restrict the Web API key to your own domain(s) in Google Cloud Console.)*
 6. **Set Your Bootstrap Owner Email via `admin-config.json` (No Manual Rules Editing)**:
-   - Both `/firestore.rules` (left blank `''` as a tracked template) and `OWNER_RUNTIME_EMAIL` in `/src/server/verifyFirebaseToken.ts` contain no personal email and fail closed until configured.
+   - `/firestore.rules` defines a single blank `bootstrapAdminEmail()` function at the top (`return '';`), referenced by both `isBootstrapOwner()` and `/allowedUsers` `allow list`, so there is only one place to update and both checks stay in sync. `OWNER_RUNTIME_EMAIL` in `/src/server/verifyFirebaseToken.ts` is also blank (`''`) and fails closed until configured.
+   - **Never** put real secrets (API keys, passwords, or tokens) in `firestore.rules`.
    - Copy **`admin-config.example.json`** → **`admin-config.json`** (gitignored), set `"bootstrapAdminEmail"` to your lowercase Google email, and run:
      ```bash
      npm run rules:build
      ```
-     This generates gitignored **`firestore.local.rules`** (referenced by `firebase.example.json`), keeping your email completely out of git. *(Firestore Security Rules run on Google's servers and cannot directly import a JSON/JS config file at runtime.)*
+     This populates `bootstrapAdminEmail()` in gitignored **`firestore.local.rules`** (referenced by `firebase.example.json`), keeping your email completely out of git. *(Firestore Security Rules run on Google's servers and cannot directly import a JSON/JS config file at runtime; the browser app does not load `admin-config.json` either.)*
    - For full-stack backend mode (Blaze), set `SUPER_ADMIN_EMAIL` via environment variable or Google Cloud Secret Manager.
    - On the free **Spark plan**, `/admin` automatically uses verified Google Sign-In + Firestore security rules with zero hardcoded passwords and no server secrets required; once signed in as your bootstrap owner, you can configure your username, delegated `adminEmail`, and PBKDF2-SHA256 password hash inside the `/admin` UI.
 7. **Lint Security Rules Locally**:
@@ -400,8 +401,11 @@ If you only want to serve the compiled frontend bundle (`dist/`) on Firebase Hos
   - Add the exact hostname (`your-site.web.app`, custom domain, or `*.run.app`) to **Firebase Console → Authentication → Settings → Authorized domains**.
 - **`Admin Portal Unavailable ... non-JSON content (text/html)` on `/admin`**:
   - The deployed site is serving an older build from before Spark Cloud mode was added. Sync the latest code, run `npm run clean && npm run build && firebase deploy --only hosting`, and hard-refresh `/admin` (`Ctrl+Shift+R` / incognito).
-- **`<email> is not authorized as a Super Admin in Firestore security rules`**:
-  - `"bootstrapAdminEmail"` in `admin-config.json` is empty or doesn't match, or `firestore.local.rules` wasn't rebuilt and deployed. Set your lowercase Google email in `admin-config.json`, run `npm run rules:build && firebase deploy --only firestore:rules`, and confirm `firebase.json` points `"rules"` to `"firestore.local.rules"`. *(The frontend never loads or stores the admin email.)*
+- **`<email> is not authorized as a Super Admin in Firestore security rules` / `Missing or insufficient permissions.` on `systemConfig/superAdmin`**:
+  - Check Browser DevTools **Console** for the `Firestore Error:` line to confirm the exact error (`Missing or insufficient permissions.` vs `client is offline`).
+  - Open **Firebase Console → Firestore Database → Rules** (on your `(default)` database) and verify `bootstrapAdminEmail()` at the top returns your lowercase Google email (not `''`). If it still shows `''`, confirm `firebase.json` points `"rules"` to `"firestore.local.rules"` and `"database"` to `"(default)"`, set `"bootstrapAdminEmail"` in `admin-config.json`, then run `npm run rules:build && firebase deploy --only firestore:rules`. Also confirm `.firebaserc` matches `firebase-applet-config.json`'s `projectId`.
+- **`Cross-Origin-Opener-Policy policy would block the window.closed call` / `message channel closed`**:
+  - Harmless browser popup/extension warnings; they do not affect Google Sign-In or Firestore security rules.
 - **`401` / `403` on `/api/*` after deployment**:
   - Confirm `firebase-applet-config.json` is included in the backend container so `src/server/verifyFirebaseToken.ts` validates `aud`/`iss` against the same `projectId` and queries the right `firestoreDatabaseId`.
   - Confirm the caller's lowercase email has an `enabled: true` document at `/allowedUsers/{email}` in Firestore (or is registered in `/admin`).

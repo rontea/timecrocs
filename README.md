@@ -26,12 +26,16 @@ Before you run `firebase deploy`, check these files in your **local clone** of t
 | `firebase-applet-config.json` | Copy from `firebase-applet-config.example.json` (gitignored) and paste your Firebase Web App config as **valid JSON**. Set `"firestoreDatabaseId"` to `"(default)"` (or your custom named DB ID). | **Yes** |
 | `.firebaserc` | Copy from `.firebaserc.example` (gitignored) and set `"default"` to your Firebase Project ID (or run `firebase use <your-project-id>`). | **Yes** |
 | `firebase.json` | Copy from `firebase.example.json` (gitignored) and keep `"database": "(default)"`. Add the `/api/**` Cloud Run rewrite only if deploying the Express backend on Blaze. | **Yes** |
-| `firestore.rules` | Left **blank (`''`)** in the repo so no personal email is exposed. Generated locally into gitignored `firestore.local.rules` from `admin-config.json` via `npm run rules:build`. | Auto-generated |
+| `firestore.rules` | Has a single blank `bootstrapAdminEmail()` function at the top (`return '';`) so no personal email is exposed in git. Generated locally into gitignored `firestore.local.rules` from `admin-config.json` via `npm run rules:build`. *(Never put real secrets like API keys or passwords inside `firestore.rules`.)* | Auto-generated |
 | `admin-config.json` | Copy from `admin-config.example.json` (gitignored) and set `"bootstrapAdminEmail"` to your lowercase Google email. | **Yes** |
 | `.env` *(copied from `.env.example`)* | Add server secrets (`GEMINI_API_KEY`, `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_USERNAME`, `SUPER_ADMIN_DEFAULT_PASSWORD`, `ADMIN_SESSION_SECRET`, optional Outlook keys). **Never commit `.env`.** | For full-stack / backend |
 | `package.json` | Ensure `"esbuild"` is `"^0.28.0"` so `npm install` resolves cleanly with `vite` 8. | Already updated here |
 
-> **Public GitHub repo safety:** `.gitignore` already excludes `.firebaserc`, `firebase.json`, `firebase-applet-config.json`, `admin-config.json`, `firestore.local.rules`, `public/assets/`, `.env*`, `chronos_app.sqlite*`, and `.firebase/` while keeping their `.example` templates tracked (`firebase-applet-config.example.json`, `.firebaserc.example`, `firebase.example.json`, `admin-config.example.json`, `.env.example`). Never commit **`.env`**, **`.env.local`**, **`chronos_app.sqlite*`**, or any **service account JSON**. Your **Firebase Web config** (`apiKey`, `projectId`, `appId`, `authDomain`, etc.) is **not a secret** — Firestore Security Rules + Authorized domains protect your data (you can also restrict your Web API key to your own domain(s) in Google Cloud Console → **APIs & Services → Credentials**).
+> **Public GitHub repo safety:** `.gitignore` already excludes `.firebaserc`, `firebase.json`, `firebase-applet-config.json`, `admin-config.json`, `firestore.local.rules`, `public/assets/`, `.env*`, `chronos_app.sqlite*`, and `.firebase/` while keeping their `.example` templates tracked (`firebase-applet-config.example.json`, `.firebaserc.example`, `firebase.example.json`, `admin-config.example.json`, `.env.example`). If any of those files were already committed before adding them to `.gitignore`, untrack them once with:
+> ```bash
+> git rm -r --cached public/assets .firebaserc firebase.json firebase-applet-config.json
+> ```
+> Never commit **`.env`**, **`.env.local`**, **`chronos_app.sqlite*`**, or any **service account JSON**. Your **Firebase Web config** (`apiKey`, `projectId`, `appId`, `authDomain`, etc.) is **not a secret** — Firestore Security Rules + Authorized domains protect your data (you can also restrict your Web API key to your own domain(s) in Google Cloud Console → **APIs & Services → Credentials**).
 
 ---
 
@@ -88,7 +92,7 @@ Go to **[console.firebase.google.com](https://console.firebase.google.com/)** an
 
 ### Step 2: Update Your Local Config Files
 
-Open your cloned `timecrocs` folder in your code editor (e.g., VS Code) and copy the three gitignored `.example` templates:
+Open your cloned `timecrocs` folder in your code editor (e.g., VS Code) and copy the four gitignored `.example` templates:
 
 ```bash
 cp firebase-applet-config.example.json firebase-applet-config.json
@@ -99,7 +103,7 @@ cp admin-config.example.json admin-config.json
 
 *(On Windows PowerShell, use `copy` instead of `cp`.)*
 
-1. **Edit `firebase-applet-config.json`** with the values from **Firebase Console → Project settings (gear icon) → General → Your apps → Web app → Config**. Keep it as **plain JSON** (no `const firebaseConfig =` and no trailing `]`). Leave `oAuthClientId`, `recaptchaSiteKey`, and `measurementId` as `""`:
+1. **Edit `firebase-applet-config.json`** with the values from **Firebase Console → Project settings (gear icon) → General → Your apps → Web app → Config**. Keep it as **plain JSON** (no `const firebaseConfig =` and no trailing `]`). Leave `oAuthClientId`, `recaptchaSiteKey`, and `measurementId` as `""` (the frontend does not require them):
 
    ```json
    {
@@ -119,17 +123,19 @@ cp admin-config.example.json admin-config.json
 2. **Edit `.firebaserc`** with your Project ID (e.g., `"default": "YOUR_PROJECT_ID"`).
 
 3. **Review `firebase.json`**:
-   - **Free Spark plan** (default from `firebase.example.json`): uses `"database": "(default)"` and the SPA `"**" → "/index.html"` rewrite (no Cloud Run rewrite).
-   - **Blaze plan** (full app with Cloud Run): keep `"database": "(default)"` (or your named DB ID) and add the `/api/**` rewrite above `"**"` matching your Cloud Run `"serviceId"` and `"region"`.
+   - **Free Spark plan** (default from `firebase.example.json`): uses `"database": "(default)"`, `"rules": "firestore.local.rules"`, and the SPA `"**" → "/index.html"` rewrite (no Cloud Run rewrite).
+   - **Blaze plan** (full app with Cloud Run): keep `"database": "(default)"` (or your named DB ID) and `"rules": "firestore.local.rules"`, and add the `/api/**` rewrite above `"**"` matching your Cloud Run `"serviceId"` and `"region"`.
 
-4. **Set your Super Admin Google email in `admin-config.json`** (no need to edit `firestore.rules` by hand — `firestore.rules` stays blank `''` in GitHub):
+4. **Set your Super Admin Google email in `admin-config.json`** (no need to edit `firestore.rules` by hand — `firestore.rules` keeps a single blank `bootstrapAdminEmail()` function at the top):
    ```json
    {
      "bootstrapAdminEmail": "your-email@gmail.com"
    }
    ```
-   Then run `npm run rules:build` to generate gitignored `firestore.local.rules` (which `firebase.example.json` deploys). *(Why a generator script? Firestore Security Rules run on Google's servers and cannot import a JSON/JS config file at runtime.)*
-   - For **Blaze / Express backend mode**, also set `SUPER_ADMIN_EMAIL="your-email@gmail.com"` in `.env` or Google Cloud Secret Manager.
+   Then run `npm run rules:build` to populate that single `bootstrapAdminEmail()` function inside gitignored `firestore.local.rules` (which `firebase.example.json` deploys). Both `isBootstrapOwner()` and `/allowedUsers` `allow list` read from that one function so they can never get out of sync.
+   - *Why a generator script?* Firestore Security Rules run on Google's servers and cannot import `admin-config.json` at runtime (and the browser app never loads `admin-config.json` either — it trusts Firestore's rules check).
+   - *Alternative (manual Console edit):* If you paste rules directly in **Firebase Console → Firestore Database → Rules**, only update the single `return '';` line inside `bootstrapAdminEmail()` at the top of the file. **Never** put real secrets (API keys, passwords, or tokens) in `firestore.rules`.
+   - *Blaze / Express backend mode:* Also set `SUPER_ADMIN_EMAIL="your-email@gmail.com"` in `.env` or Google Cloud Secret Manager.
 
 ### Step 3: Install, Build & Deploy from Your Terminal
 
@@ -188,11 +194,12 @@ firebase deploy --only hosting,firestore:rules
 ### Step 4: Post-Deployment Checklist
 
 1. **Authorize your live domain:** In Firebase Console → **Authentication → Settings → Authorized domains**, make sure `YOUR_PROJECT_ID.web.app`, `YOUR_PROJECT_ID.firebaseapp.com`, and any custom or Cloud Run domain are listed. *(Without this, Google Sign-In shows `auth/unauthorized-domain`.)*
-2. **Open `/admin` and initialize your admin:**
+2. **Verify your live Firestore rules:** In Firebase Console → **Firestore Database → Rules** (on your `(default)` database), confirm `bootstrapAdminEmail()` at the top returns your lowercase Google email (not `''`).
+3. **Open `/admin` and initialize your admin:**
    - **Spark plan (no backend):** visit `https://YOUR_PROJECT_ID.web.app/admin`, sign in with the Google email configured in `admin-config.json`, complete the First-Run Setup (password is hashed locally via PBKDF2-SHA256 before saving to Firestore), and add allowed Google emails under **User Management**. *(No server secrets are needed on Spark.)*
    - **Blaze plan (Cloud Run backend):** visit `https://YOUR_PROJECT_ID.web.app/admin`, finish Super Admin setup using your configured secrets, and add allowed Google emails under **User Management**.
-3. **Open your live app:** Visit `https://YOUR_PROJECT_ID.web.app` and sign in with Google.
-4. **Review pre-deploy notes:** Check [`doc/walkthrough.md`](./doc/walkthrough.md) for the security & bug review checklist (dependency upgrades, production secrets, SQLite persistence, Firestore `isAllowedOwner` allowlist sync, and P2P sync obfuscation note).
+4. **Open your live app:** Visit `https://YOUR_PROJECT_ID.web.app` and sign in with Google.
+5. **Review security & pre-deploy notes:** Review and harden `firestore.rules` before sharing broadly, and check [`doc/walkthrough.md`](./doc/walkthrough.md) for the security & bug review checklist (dependency upgrades, production secrets, SQLite persistence, Firestore `isAllowedOwner` allowlist sync, and P2P sync obfuscation note).
 
 ---
 
@@ -209,7 +216,17 @@ firebase deploy --only hosting,firestore:rules
 | `auth/configuration-not-found` | Firebase Authentication hasn't been enabled yet in the Console. | Click **Authentication → Get started → Sign-in method → Google → Enable → Save**. |
 | `auth/unauthorized-domain` when signing in | Your live domain isn't authorized in Firebase Auth. | Add `YOUR_PROJECT_ID.web.app` (and custom domain) under **Authentication → Settings → Authorized domains**. |
 | `Admin Portal Unavailable ... non-JSON content (text/html)` | Your live site is serving an older build from before Spark Cloud mode was added. | Sync the latest code, run `npm run clean && npm run build && firebase deploy --only hosting`, and hard-refresh `/admin` (`Ctrl+Shift+R` / incognito). |
-| `<email> is not authorized as a Super Admin in Firestore security rules` | `"bootstrapAdminEmail"` in `admin-config.json` is empty or doesn't match, or `firestore.local.rules` wasn't rebuilt/deployed. | Set your lowercase Google email in `admin-config.json`, run `npm run rules:build && firebase deploy --only firestore:rules` (ensure `firebase.json` points `"rules"` to `"firestore.local.rules"`). |
+| `<email> is not authorized as a Super Admin in Firestore security rules` or `Missing or insufficient permissions.` on `systemConfig/superAdmin` | Live Firestore rules still have `bootstrapAdminEmail()` returning `''` (or another email) — commonly because `firebase.json` still had `"rules": "firestore.rules"` instead of `"firestore.local.rules"`, `npm run rules:build` wasn't run before deploying, or `.firebaserc` / `firebase-applet-config.json` targeted different projects/databases. | Confirm `firebase.json` has `"database": "(default)"` and `"rules": "firestore.local.rules"`, set `"bootstrapAdminEmail"` in `admin-config.json`, run `npm run rules:build && firebase deploy --only firestore:rules`, and verify `bootstrapAdminEmail()` in **Firebase Console → Firestore Database → Rules**. Check DevTools **Console** for the `Firestore Error:` line to see the exact cause. |
+| `Failed to get document because the client is offline` / database not found | Cloud Firestore isn't created yet, or `firestoreDatabaseId` in `firebase-applet-config.json` doesn't match the Console database ID. | Create the `(default)` Firestore database in Firebase Console, set `"firestoreDatabaseId": "(default)"`, rebuild (`npm run build`), and redeploy Hosting. |
+| `Cross-Origin-Opener-Policy policy would block the window.closed call` / `message channel closed before a response was received` | Normal browser warnings from Firebase's `signInWithPopup` window check and browser extensions. | Safe to ignore — they do not block sign-in or Firestore access. |
+| Personal configs or `public/assets/` still show up in GitHub | They were committed before being added to `.gitignore`. | Run `git rm -r --cached public/assets .firebaserc firebase.json firebase-applet-config.json` and commit the removal. |
+
+### Quick Deployment Tips
+
+- **Rebuild after config edits:** Any change to `firebase-applet-config.json` is baked into `dist/` by Vite — always run `npm run build && firebase deploy --only hosting` afterward.
+- **Rules deploy vs. Hosting deploy:** Running `firebase deploy --only hosting` does **not** upload Firestore rules, and `firebase deploy --only firestore:rules` does **not** upload the frontend. Run both when updating both (`firebase deploy --only hosting,firestore:rules`).
+- **One line in `firestore.rules`:** Keep `bootstrapAdminEmail()` at the top of `firestore.rules` as your single source of truth — never duplicate your email lower down in the file, and never store API keys or passwords inside security rules.
+- **Test in Incognito after redeploying:** Service workers or browser caches can serve an older `/admin` bundle right after a Hosting deploy; hard-refresh (`Ctrl+Shift+R` / `Cmd+Shift+R`) or open an incognito tab.
 
 ---
 

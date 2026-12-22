@@ -5,7 +5,7 @@ const ROOT = process.cwd();
 const CONFIG_PATH = path.join(ROOT, 'admin-config.json');
 const TEMPLATE_PATH = path.join(ROOT, 'firestore.rules');
 const OUTPUT_PATH = path.join(ROOT, 'firestore.local.rules');
-const PLACEHOLDER = "request.auth.token.email.lower() == ''";
+const PLACEHOLDER_REGEX = /function\s+bootstrapAdminEmail\(\)\s*\{\s*return\s*'';\s*\}/g;
 const EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 
 if (!fs.existsSync(CONFIG_PATH)) {
@@ -39,16 +39,19 @@ if (!fs.existsSync(TEMPLATE_PATH)) {
 }
 
 const template = fs.readFileSync(TEMPLATE_PATH, 'utf8');
-const matches = template.split(PLACEHOLDER).length - 1;
+const matches = template.match(PLACEHOLDER_REGEX) || [];
 
-if (matches !== 2) {
+if (matches.length !== 1) {
   console.error(
-    `Expected exactly 2 blank bootstrap email placeholders in firestore.rules, found ${matches}. Aborting so rules are not misconfigured.`
+    `Expected exactly 1 blank bootstrapAdminEmail() function in firestore.rules, found ${matches.length}. Aborting so rules are not misconfigured.`
   );
   process.exit(1);
 }
 
-const generated = template.replaceAll(PLACEHOLDER, `request.auth.token.email.lower() == '${email}'`);
+const generated = template.replace(
+  PLACEHOLDER_REGEX,
+  `function bootstrapAdminEmail() {\n  return '${email}';\n}`
+);
 fs.writeFileSync(OUTPUT_PATH, generated, 'utf8');
 console.log('Generated firestore.local.rules from admin-config.json (gitignored).');
 console.log('Next step: npx eslint firestore.local.rules && firebase deploy --only firestore:rules');

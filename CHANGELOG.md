@@ -12,9 +12,11 @@ All notable changes to **timecrocs** are documented in this file.
   - `src/firebase/crypto.ts`: Added browser-side `hashPasswordPbkdf2` (PBKDF2-SHA256, 100,000 iterations, 16-byte random salt) for Spark Cloud Admin setup and password updates.
 - **Template-Driven Firebase & Admin Config**:
   - Added `.firebaserc.example`, `firebase.example.json`, `firebase-applet-config.example.json`, and `admin-config.example.json` so personal project IDs and bootstrap admin emails stay out of version control.
-  - Added `scripts/build-firestore-rules.mjs` and `npm run rules:build` to inject `bootstrapAdminEmail` from gitignored `admin-config.json` into gitignored `firestore.local.rules` from the blank `firestore.rules` template.
+  - Added `scripts/build-firestore-rules.mjs` and `npm run rules:build` to populate a single top-level `bootstrapAdminEmail()` function in gitignored `firestore.local.rules` from `admin-config.json` (used by both `isBootstrapOwner()` and `/allowedUsers` `allow list` in `firestore.rules`).
 
 ### Changed
+- **Spark Cloud Admin Diagnostics (`src/components/AdminPortal.tsx`)**:
+  - Updated `verifySparkAdmin` error handling to parse Firestore error details and surface targeted diagnostics with `FIREBASE_PROJECT_ID` and `FIRESTORE_DATABASE_ID` (distinguishing connection/offline database errors from `firestore.rules` permission denials).
 - **Repo Hygiene & Secret Removal**:
   - Removed tracked `.firebaserc`, `firebase.json`, `firebase-applet-config.json`, and `public/assets/aistudio/*` from git and added `.firebaserc`, `firebase.json`, `firebase-applet-config.json`, `admin-config.json`, `firestore.local.rules`, and `public/assets/` to `.gitignore`.
   - Cleared hardcoded bootstrap owner email defaults from `firestore.rules`, `src/server/verifyFirebaseToken.ts` (`OWNER_RUNTIME_EMAIL = ''`), `src/firebase/firestoreService.ts` (`buildAllowedUsersQuery`, `syncAllowlistFromFirestoreToServer`), and `.env.example`.
@@ -29,4 +31,4 @@ All notable changes to **timecrocs** are documented in this file.
   - Updated `src/constants/appInfo.ts` (`githubUrl` to `https://github.com/rontea/timecrocs`, `@google/genai` `3.9.0`, `esbuild` `0.28.0`), standardized `timecrocs` naming across `src/server/aiScheduler.ts`, `doc/security_spec.md`, and `doc/walkthrough.md`, and clarified P2P sync as basic XOR obfuscation in `src/constants/appInfo.ts`, `src/components/SettingsView.tsx`, and `src/components/SyncModal.tsx`.
 
 ### Documentation
-- Rewrote `README.md`, `doc/README.md`, and `doc/FIREBASE.md` with template-based local config setup, `admin-config.json` + `npm run rules:build` instructions, Spark vs. Blaze deployment paths, and expanded troubleshooting steps.
+- Rewrote `README.md`, `doc/README.md`, and `doc/FIREBASE.md` with template-based local config setup, `admin-config.json` + `bootstrapAdminEmail()` + `npm run rules:build` instructions, `git rm -r --cached` cleanup guidance, Spark vs. Blaze deployment paths, quick deployment tips, and expanded troubleshooting steps.
