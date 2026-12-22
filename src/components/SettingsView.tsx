@@ -771,7 +771,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       category: 'admin',
       categoryLabel: 'Admin Task',
       icon: <RefreshCw className="w-4 h-4 text-amber-400" />,
-      description: 'Offline JSON snapshots, P2P AES-GCM 256-bit encrypted data sync, and Google Drive backup.'
+      description: 'Offline JSON snapshots, passphrase-obfuscated P2P data sync, and Google Drive backup.'
     },
     {
       id: 'diagnostics',
@@ -2709,9 +2709,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div>
                   <h3 className="text-xs font-bold text-white flex items-center gap-2">
                     <Key className="w-4 h-4 text-amber-400" />
-                    <span>End-to-End Encrypted P2P Device Pairing</span>
+                    <span>P2P Device Sync</span>
                   </h3>
-                  <p className="text-[11px] text-slate-400">Direct zero-knowledge sync using AES-GCM 256-bit encryption with a shared passphrase.</p>
+                  <p className="text-[11px] text-slate-400">Direct sync using basic XOR obfuscation with a shared passphrase. Avoid including highly sensitive secrets in shared codes.</p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

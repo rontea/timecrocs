@@ -1,7 +1,7 @@
+import 'dotenv/config';
 import crypto from 'crypto';
 import fs from 'fs';
 import express from 'express';
-import dotenv from 'dotenv';
 import path from 'path';
 import type { MobileClientPlatform, MobileFirebaseClientConfig } from './src/types/index.js';
 import {
@@ -114,8 +114,6 @@ import {
   getMobileDeletionsSince,
   type SqliteMobileClientRecord
 } from './src/db/database.js';
-
-dotenv.config();
 
 const app = express();
 app.set('trust proxy', 1);
@@ -403,6 +401,7 @@ app.post('/api/admin-auth/bootstrap', async (req, res) => {
     if (err instanceof Error && err.message === 'ALREADY_INITIALIZED') {
       return res.status(409).json({ error: 'Super Admin is already initialized.' });
     }
+    console.error('Failed to bootstrap Super Admin credentials:', err);
     return res.status(500).json({ error: 'Failed to initialize Super Admin credentials.' });
   }
 });
@@ -2534,6 +2533,11 @@ app.post('/api/prompt/test', async (req, res) => {
     const formatted = formatGeminiApiError(err);
     res.status(formatted.status).json({ error: formatted.message });
   }
+});
+
+// Ensure unknown /api/* routes always return JSON 404 instead of SPA index.html
+app.all('/api/*', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
 });
 
 // Serve frontend in production or mount Vite middleware in development

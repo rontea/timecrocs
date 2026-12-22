@@ -2179,9 +2179,6 @@ export async function checkUserEmailAllowedCloud(
 
 function buildAllowedUsersQuery(viewerEmail: string) {
   const normalized = normalizeEmailId(viewerEmail);
-  if (normalized === 'izafelion@gmail.com') {
-    return query(collection(db, 'allowedUsers'), where('role', 'in', ['user', 'super_admin']));
-  }
   return query(collection(db, 'allowedUsers'), where('superAdminEmail', '==', normalized));
 }
 
@@ -2337,7 +2334,8 @@ export async function syncAllowedUsersToServer(entries: AllowedUserItem[]): Prom
   }
 }
 
-export async function syncAllowlistFromFirestoreToServer(viewerEmail = 'izafelion@gmail.com'): Promise<void> {
+export async function syncAllowlistFromFirestoreToServer(viewerEmail = ''): Promise<void> {
+  if (!viewerEmail.trim()) return;
   try {
     const q = buildAllowedUsersQuery(viewerEmail);
     const snap = await getDocs(q);

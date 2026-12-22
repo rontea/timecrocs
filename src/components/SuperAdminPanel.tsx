@@ -15,6 +15,12 @@ import {
 } from 'lucide-react';
 import { AllowedUserItem } from '../types/index.js';
 import { ConfirmModal } from './ConfirmModal.js';
+import {
+  subscribeAllowedUsersCloud,
+  addAllowedUserCloud,
+  toggleAllowedUserCloud,
+  removeAllowedUserCloud
+} from '../firebase/firestoreService.js';
 
 const EMAIL_ID_REGEX = /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/;
 
@@ -30,6 +36,10 @@ function isValidEmailAddress(email: string): boolean {
 interface SuperAdminPanelProps {
   adminToken: string;
   adminUsername: string;
+  cloudAdmin?: {
+    uid: string;
+    email: string;
+  };
   onSessionExpired?: () => void;
   onLockPortal?: () => void;
 }
@@ -37,6 +47,7 @@ interface SuperAdminPanelProps {
 export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   adminToken,
   adminUsername,
+  cloudAdmin,
   onSessionExpired,
   onLockPortal
 }) => {
@@ -51,6 +62,10 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
   const [pendingRemoveUser, setPendingRemoveUser] = useState<AllowedUserItem | null>(null);
 
   const loadAllowedUsers = useCallback(async () => {
+    if (cloudAdmin) {
+      // Cloud Firestore mode uses a live onSnapshot subscription below
+      return;
+    }
     setIsLoading(true);
     setAddError(null);
     try {
@@ -76,11 +91,27 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     } finally {
       setIsLoading(false);
     }
-  }, [adminToken, onSessionExpired]);
+  }, [adminToken, cloudAdmin, onSessionExpired]);
 
   useEffect(() => {
+    if (cloudAdmin) {
+      setIsLoading(true);
+      setAddError(null);
+      const unsub = subscribeAllowedUsersCloud(
+        cloudAdmin.email,
+        items => {
+          setAllowedUsers(items);
+          setIsLoading(false);
+        },
+        err => {
+          setAddError(err.message || 'Unable to load registered users from Firestore.');
+          setIsLoading(false);
+        }
+      );
+      return unsub;
+    }
     void loadAllowedUsers();
-  }, [loadAllowedUsers]);
+  }, [cloudAdmin, loadAllowedUsers]);
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -108,6 +139,21 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
 
     setIsAdding(true);
     try {
+      if (cloudAdmin) {
+        await addAllowedUserCloud(
+          cloudAdmin.uid,
+          cloudAdmin.email,
+          normalized,
+          'user',
+          newNotes.trim() || undefined,
+          cloudAdmin.email
+        );
+        setNewEmail('');
+        setNewNotes('');
+        setAddSuccess(`${normalized} is now registered and has access to the main system (/).`);
+        return;
+      }
+
       const res = await fetch('/api/super-admin/allowed-users', {
         method: 'POST',
         headers: {
@@ -156,6 +202,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setAddError(null);
     setAddSuccess(null);
     try {
+      if (cloudAdmin) {
+        await toggleAllowedUserCloud(item.email, !item.enabled);
+        return;
+      }
+
       const res = await fetch(`/api/super-admin/allowed-users/${encodeURIComponent(item.email)}`, {
         method: 'PATCH',
         headers: {
@@ -185,6 +236,11 @@ export const SuperAdminPanel: React.FC<SuperAdminPanelProps> = ({
     setAddError(null);
     setAddSuccess(null);
     try {
+      if (cloudAdmin) {
+        await removeAllowedUserCloud(item.email);
+        return;
+      }
+
       const res = await fetch(`/api/super-admin/allowed-users/${encodeURIComponent(item.email)}`, {
         method: 'DELETE',
         headers: {

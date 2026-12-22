@@ -60,7 +60,9 @@ import {
   deleteTimerCloud,
   mapArchiveDoc,
   saveArchiveItemCloud,
-  deleteArchiveItemCloud
+  deleteArchiveItemCloud,
+  checkUserEmailAllowedCloud,
+  getSuperAdminConfigCloud
 } from './firebase/firestoreService.js';
 import { authFetch } from './firebase/authFetch.js';
 import { AdminPortal } from './components/AdminPortal.js';
@@ -351,11 +353,21 @@ export default function App() {
   const [maintenanceStatus, setMaintenanceStatus] = useState<MaintenanceConfig | null>(null);
   const [isRefreshingMaintenance, setIsRefreshingMaintenance] = useState<boolean>(false);
 
+  const staticHostRef = useRef<boolean>(false);
+
   const fetchMaintenanceStatus = async (showSpinner = false) => {
+    if (staticHostRef.current && !showSpinner) return;
     if (showSpinner) setIsRefreshingMaintenance(true);
     try {
       const res = await fetch('/api/maintenance');
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        // Static Firebase Hosting (Spark plan) has no /api/* Express backend
+        staticHostRef.current = true;
+        return;
+      }
       if (res.ok) {
+        staticHostRef.current = false;
         const data = (await res.json()) as MaintenanceConfig;
         setMaintenanceStatus(data);
       }
@@ -901,20 +913,52 @@ export default function App() {
       setAccessChecking(true);
       setAuthError(null);
       try {
-        const accessRes = await authFetch('/api/auth/access-status', {}, firebaseUser);
-        if (cancelled) return;
-        const accessData = (await accessRes.json().catch(() => ({}))) as {
-          allowed?: boolean;
-          maintenance?: MaintenanceConfig;
-        };
+        let allowed = false;
+        let usedCloudFallback = false;
 
-        if (accessRes.status === 503 && accessData?.maintenance?.enabled) {
-          setMaintenanceStatus(accessData.maintenance);
-          setAccessChecking(false);
-          return;
+        try {
+          const accessRes = await authFetch('/api/auth/access-status', {}, firebaseUser);
+          if (cancelled) return;
+          const contentType = accessRes.headers.get('content-type') || '';
+
+          if (contentType.includes('application/json')) {
+            const accessData = (await accessRes.json().catch(() => ({}))) as {
+              allowed?: boolean;
+              maintenance?: MaintenanceConfig;
+            };
+
+            if (accessRes.status === 503 && accessData?.maintenance?.enabled) {
+              setMaintenanceStatus(accessData.maintenance);
+              setAccessChecking(false);
+              return;
+            }
+
+            allowed = accessRes.ok && Boolean(accessData?.allowed);
+          } else {
+            // Static Hosting (Spark plan) returns HTML instead of JSON for /api/*
+            staticHostRef.current = true;
+            usedCloudFallback = true;
+          }
+        } catch {
+          usedCloudFallback = true;
         }
 
-        const allowed = accessRes.ok && Boolean(accessData?.allowed);
+        if (usedCloudFallback) {
+          const emailLower = (firebaseUser.email || '').trim().toLowerCase();
+          const allowCheck = await checkUserEmailAllowedCloud(emailLower);
+          if (cancelled) return;
+          allowed = allowCheck.allowed;
+          if (!allowed) {
+            try {
+              await getSuperAdminConfigCloud();
+              if (cancelled) return;
+              // firestore.rules restricts get on systemConfig/superAdmin strictly to isSuperAdmin()
+              allowed = true;
+            } catch {
+              // Non-admin users are denied access to systemConfig/superAdmin by security rules
+            }
+          }
+        }
 
         if (!allowed) {
           const rejectedEmail = firebaseUser.email || 'This Google account';

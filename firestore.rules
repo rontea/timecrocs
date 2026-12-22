@@ -29,7 +29,9 @@ service cloud.firestore {
     function isBootstrapOwner() {
       return isVerified()
         && 'email' in request.auth.token
-        && request.auth.token.email.lower() == 'izafelion@gmail.com';
+        && request.auth.token.email.size() > 0
+        // Set your lowercase Google email below before deploying rules (e.g. 'you@example.com')
+        && request.auth.token.email.lower() == '';
     }
 
     function isConfiguredSuperAdmin() {
@@ -651,8 +653,10 @@ service cloud.firestore {
         || (isVerified() && 'email' in request.auth.token && isValidEmailId(emailId) && emailId == request.auth.token.email.lower());
       allow list: if isVerified()
         && 'email' in request.auth.token
+        && request.auth.token.email.size() > 0
         && (
-          (request.auth.token.email.lower() == 'izafelion@gmail.com' && resource.data.role in ['user', 'super_admin'])
+          // Set the same lowercase bootstrap Super Admin Google email here (e.g. 'you@example.com')
+          (request.auth.token.email.lower() == '' && resource.data.role in ['user', 'super_admin'])
           || ('superAdminEmail' in resource.data && resource.data.superAdminEmail == request.auth.token.email.lower())
         );
       allow create: if isSuperAdmin()

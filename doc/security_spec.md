@@ -1,4 +1,4 @@
-# ChronosPlan Cloud Database Security Specification (Phase 0)
+# timecrocs Cloud Database Security Specification (Phase 0)
 
 ## 1. Data Invariants & Isolation Laws
 1. **Strict Owner Isolation**: Every user collection (`/users/{userId}/...`) belongs exclusively to `userId` (`request.auth != null && request.auth.uid == userId && request.auth.token.email_verified == true`). No cross-user reads, list scraping, or writes are permitted.

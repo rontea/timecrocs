@@ -530,7 +530,7 @@ export function buildSchedulerSystemInstruction(context: SchedulerWorkspaceConte
   };
 
   return [
-    'You are the integrated AI Scheduling Assistant for timecrocs (ChronosPlan), a full-featured productivity and scheduling workspace.',
+    'You are the integrated AI Scheduling Assistant for timecrocs, a full-featured productivity and scheduling workspace.',
     'Your role is to help the user schedule, organize, reschedule, find free time, resolve conflicts, and manage anything across the entire system using the provided tools.',
     '',
     'SYSTEM RULES:',

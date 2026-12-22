@@ -37,7 +37,7 @@ All Firebase project identifiers live in `/firebase-applet-config.json` at the r
   "appId": "1:<sender-id>:web:<app-hash>",
   "apiKey": "<firebase-web-api-key>",
   "authDomain": "<your-firebase-project-id>.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-chronosplancalen-ef41467e-c223-4b8f-817a-56c7c2f5a929",
+  "firestoreDatabaseId": "(default)",
   "storageBucket": "<your-firebase-project-id>.firebasestorage.app",
   "messagingSenderId": "<sender-id>",
   "measurementId": "",
@@ -46,7 +46,7 @@ All Firebase project identifiers live in `/firebase-applet-config.json` at the r
 }
 ```
 
-> **Important:** This app targets a **named Firestore database** (`firestoreDatabaseId`) rather than `(default)`. Any CLI deployment (`firebase.json`), REST call, or SDK initialization must reference that exact `firestoreDatabaseId`.
+> **Important:** `firebase-applet-config.json` is gitignored (copy from `firebase-applet-config.example.json`). Use `"(default)"` on the free Spark plan, or your exact named database ID if using a custom Firestore database on Blaze. Any CLI deployment (`firebase.json`), REST call, or SDK initialization must reference that exact `firestoreDatabaseId`.
 
 ### 2. Client SDK Initialization (`src/firebase/config.ts`)
 
@@ -117,25 +117,36 @@ All authenticated frontend requests to `/api/*` use `authFetch(...)`, which call
 If you are setting up timecrocs against a brand-new or self-hosted Firebase project:
 
 1. **Create / Select a Firebase Project** in the [Firebase Console](https://console.firebase.google.com/).
-2. **Enable Google Authentication**:
-   - Go to **Authentication → Sign-in method → Google → Enable**.
+2. **Register a Web App**:
+   - Click **`+ Add app`** → **`</>` (Web)** → **Register app**.
+   - On **Add Firebase SDK**, pick **`Use npm`**. Skip `npm install firebase` (already installed) and click **Continue to console** — you do not paste the config back into Firebase Console.
+3. **Enable Google Authentication**:
+   - Use **Search for products** (or expand **Security**) → **Authentication → Get started → Sign-in method → Google → Enable → Save**.
    - Go to **Authentication → Settings → Authorized domains** and add:
      - `localhost` (local dev)
      - `<your-project-id>.web.app` and `<your-project-id>.firebaseapp.com` (Firebase Hosting)
      - Your Cloud Run URL (`*.run.app`) and any custom domain.
-3. **Create a Cloud Firestore Database**:
-   - Go to **Firestore Database → Create database**.
-   - Choose either `(default)` or a named database (e.g., `chronosplan-db`), and pick your preferred region.
-4. **Update `/firebase-applet-config.json`**:
-   - Register a **Web App** in **Project Settings → General → Your apps** and copy `projectId`, `appId`, `apiKey`, `authDomain`, `storageBucket`, and `messagingSenderId` into `/firebase-applet-config.json`.
-   - Set `firestoreDatabaseId` to your exact database ID (`"(default)"` or your named database ID).
-   - Set `oAuthClientId` to the Web Client ID from your Google provider / Google Cloud OAuth credentials if used.
-5. **Update Bootstrap Owner Email**:
-   - In `/firestore.rules`, update `isBootstrapOwner()` (lines 29–33) and the `allowedUsers` list rule (line 655) from the default bootstrap email to your own Google email address.
-   - In `/src/server/verifyFirebaseToken.ts`, either set the `SUPER_ADMIN_EMAIL` environment variable at runtime or update `OWNER_RUNTIME_EMAIL`.
-6. **Lint Security Rules Locally**:
+4. **Create a Cloud Firestore Database**:
+   - Expand **Databases & Storage → Firestore Database → Create database**.
+   - Choose **Start in production mode** and keep **`(default)`** *(recommended on Spark — creating named/extra databases requires Blaze billing)*.
+5. **Create Your Local Config Files from the `.example` Templates** *(gitignored so your project IDs stay out of public repos)*:
+   - Copy **`firebase-applet-config.example.json`** → **`/firebase-applet-config.json`**, paste the plain **JSON** values (`projectId`, `appId`, `apiKey`, `authDomain`, `storageBucket`, `messagingSenderId`, `measurementId`) with **no** `const firebaseConfig =` and **no** trailing `]`, and set `firestoreDatabaseId` to `"(default)"` (or your named database ID).
+   - Copy **`.firebaserc.example`** → **`/.firebaserc`** and run `firebase use <your-project-id>` (or edit `"default"`).
+   - Copy **`firebase.example.json`** → **`/firebase.json`** (`"database": "(default)"`). If deploying the Express backend on **Blaze**, add the `/api/**` Cloud Run rewrite block.
+   - *(Note: Firebase Web config is public and safe in browser bundles; keep `.env`, `*.sqlite*`, and any service account JSONs private, and optionally restrict the Web API key to your own domain(s) in Google Cloud Console.)*
+6. **Set Your Bootstrap Owner Email via `admin-config.json` (No Manual Rules Editing)**:
+   - Both `/firestore.rules` (left blank `''` as a tracked template) and `OWNER_RUNTIME_EMAIL` in `/src/server/verifyFirebaseToken.ts` contain no personal email and fail closed until configured.
+   - Copy **`admin-config.example.json`** → **`admin-config.json`** (gitignored), set `"bootstrapAdminEmail"` to your lowercase Google email, and run:
+     ```bash
+     npm run rules:build
+     ```
+     This generates gitignored **`firestore.local.rules`** (referenced by `firebase.example.json`), keeping your email completely out of git. *(Firestore Security Rules run on Google's servers and cannot directly import a JSON/JS config file at runtime.)*
+   - For full-stack backend mode (Blaze), set `SUPER_ADMIN_EMAIL` via environment variable or Google Cloud Secret Manager.
+   - On the free **Spark plan**, `/admin` automatically uses verified Google Sign-In + Firestore security rules with zero hardcoded passwords and no server secrets required; once signed in as your bootstrap owner, you can configure your username, delegated `adminEmail`, and PBKDF2-SHA256 password hash inside the `/admin` UI.
+7. **Lint Security Rules Locally**:
    ```bash
-   npx eslint firestore.rules
+   npm run rules:build
+   npx eslint firestore.local.rules
    ```
    Ensure zero errors are reported before deploying rules.
 
@@ -150,12 +161,12 @@ npm install -g firebase-tools
 firebase login
 ```
 
-`.firebaserc` and `firebase.json` are already included in the project root pointing to your Firebase project and named Firestore database:
+Create `.firebaserc` (from `.firebaserc.example`) and `firebase.json` (from `firebase.example.json`), then generate `firestore.local.rules` from `admin-config.json`:
 
 ```json
 {
   "projects": {
-    "default": "gen-lang-client-0438888486"
+    "default": "YOUR_PROJECT_ID"
   }
 }
 ```
@@ -163,17 +174,19 @@ firebase login
 ```json
 {
   "firestore": {
-    "database": "ai-studio-chronosplancalen-ef41467e-c223-4b8f-817a-56c7c2f5a929",
-    "rules": "firestore.rules"
+    "database": "(default)",
+    "rules": "firestore.local.rules"
   }
 }
 ```
 
-*(If you created the default Firestore database instead, use `"database": "(default)"` or omit `"database"`.)*
+*(If you created a named Firestore database on Blaze instead of `(default)`, set `"database"` to that named database ID.)*
 
-Deploy only the Firestore rules:
+Generate and deploy the Firestore rules:
 
 ```bash
+npm run rules:build
+npx eslint firestore.local.rules
 firebase deploy --only firestore:rules
 ```
 
@@ -192,7 +205,7 @@ In this setup, **Firebase Hosting** serves the compiled Vite frontend (`dist/`) 
 - Enable the **Cloud Run API** and **Cloud Build API** in Google Cloud Console.
 
 #### Step 2: Review the Included `Dockerfile` & `.dockerignore`
-Both files are already present in the project root (configured for Node 22 LTS, `npm install` without requiring `package-lock.json`, `tsx` in runtime `dependencies`, and `SQLITE_DB_PATH=/app/data/chronos_app.sqlite`):
+Both files are already present in the project root (configured for Node 22 LTS, `npm install`, `tsx` in runtime `dependencies`, and `SQLITE_DB_PATH=/app/data/chronos_app.sqlite`):
 ```dockerfile
 FROM node:22-slim
 
@@ -204,8 +217,6 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY package*.json ./
-# Uses npm install because this repo tracks bun.lock instead of package-lock.json.
-# If you commit a package-lock.json, you can switch this to `npm ci`.
 RUN npm install --no-audit --no-fund
 
 COPY . .
@@ -220,30 +231,30 @@ CMD ["npm", "start"]
 ```
 
 #### Step 3: Deploy the Backend Container to Cloud Run
-Run `gcloud run deploy` in your Firebase project (replace region and secrets as needed; `asia-southeast1` matches `firebase.json`):
+Run `gcloud run deploy` in your Firebase project (replace region and secrets as needed; `asia-southeast1` matches the Cloud Run example below):
 
 ```bash
-gcloud config set project gen-lang-client-0438888486
+gcloud config set project YOUR_PROJECT_ID
 
-gcloud run deploy chronosplan \
+gcloud run deploy timecrocs \
   --source . \
   --platform managed \
   --region asia-southeast1 \
   --allow-unauthenticated \
   --port 3000 \
-  --set-env-vars "NODE_ENV=production,APP_URL=https://gen-lang-client-0438888486.web.app,SUPER_ADMIN_USERNAME=superadmin" \
+  --set-env-vars "NODE_ENV=production,APP_URL=https://YOUR_PROJECT_ID.web.app,SUPER_ADMIN_USERNAME=superadmin" \
   --set-secrets "GEMINI_API_KEY=GEMINI_API_KEY:latest,SUPER_ADMIN_DEFAULT_PASSWORD=SUPER_ADMIN_DEFAULT_PASSWORD:latest,ADMIN_SESSION_SECRET=ADMIN_SESSION_SECRET:latest"
 ```
 
 > **Note on SQLite in Cloud Run:** Cloud Run container filesystems are ephemeral across instance restarts/scale-to-zero. User workspace data synced to Cloud Firestore persists across restarts; for persistent `/admin` SQLite state (`SQLITE_DB_PATH`, defaulting to `/app/data/chronos_app.sqlite` in Docker), mount a persistent volume at `/app/data` (or migrate remaining SQLite-only config into Firestore).
 
 #### Step 4: Verify `firebase.json` for Hosting + Cloud Run + Firestore Rules
-Already configured in `/firebase.json` for `asia-southeast1`:
+In your local gitignored `/firebase.json` (copied from `firebase.example.json`), add the `/api/**` rewrite above `"**"`:
 ```json
 {
   "firestore": {
-    "database": "ai-studio-chronosplancalen-ef41467e-c223-4b8f-817a-56c7c2f5a929",
-    "rules": "firestore.rules"
+    "database": "(default)",
+    "rules": "firestore.local.rules"
   },
   "hosting": {
     "public": "dist",
@@ -256,7 +267,7 @@ Already configured in `/firebase.json` for `asia-southeast1`:
       {
         "source": "/api/**",
         "run": {
-          "serviceId": "chronosplan",
+          "serviceId": "timecrocs",
           "region": "asia-southeast1"
         }
       },
@@ -272,7 +283,8 @@ Already configured in `/firebase.json` for `asia-southeast1`:
 #### Step 5: Build & Deploy to Firebase
 ```bash
 npm run lint
-npx eslint firestore.rules
+npm run rules:build
+npx eslint firestore.local.rules
 npm run build
 firebase deploy --only hosting,firestore:rules
 ```
@@ -326,12 +338,12 @@ If you only want to serve the compiled frontend bundle (`dist/`) on Firebase Hos
    ```bash
    npm run build
    ```
-2. Configure `firebase.json` without the `/api/**` Cloud Run rewrite:
+2. Configure `firebase.json` (from `firebase.example.json`) without the `/api/**` Cloud Run rewrite:
    ```json
    {
      "firestore": {
-       "database": "ai-studio-chronosplancalen-ef41467e-c223-4b8f-817a-56c7c2f5a929",
-       "rules": "firestore.rules"
+       "database": "(default)",
+       "rules": "firestore.local.rules"
      },
      "hosting": {
        "public": "dist",
@@ -342,12 +354,14 @@ If you only want to serve the compiled frontend bundle (`dist/`) on Firebase Hos
      }
    }
    ```
-3. Deploy:
+3. Build rules and deploy:
    ```bash
+   npm run rules:build
+   npx eslint firestore.local.rules
    firebase deploy --only hosting,firestore:rules
    ```
 
-> **Limitations of Static-Only Hosting:** Because `server.ts` is not running, `/api/*` endpoints will return `404`—meaning Prompt Studio (`POST /api/prompt/test`), password-based `/admin` (`/api/admin-auth/*`), SQLite allowlist caching, and Outlook OAuth callbacks (`/api/outlook/*`) will not function unless you deploy `server.ts` (Option 1 or Option 2).
+> **Limitations of Static-Only Hosting (Spark Plan):** Both `/` and `/admin` work in Spark Cloud mode (Google Sign-In + Firestore allowlist & `systemConfig/superAdmin`, no server secrets needed). However, because `server.ts` is not running, `/api/*` endpoints will return HTML — meaning Prompt Studio (`POST /api/prompt/test`), SQLite storage tasks, server-enforced Maintenance Mode, Outlook OAuth callbacks (`/api/outlook/*`), and Mobile Connect (`/api/mobile/v1/*`) require deploying `server.ts` (Option 1 or Option 2).
 
 ---
 
@@ -365,14 +379,29 @@ If you only want to serve the compiled frontend bundle (`dist/`) on Firebase Hos
 
 ## Firebase-Specific Troubleshooting
 
-- **`Missing or insufficient permissions` on every Firestore call**:
-  - Verify `firestoreDatabaseId` in `firebase-applet-config.json` matches the database you deployed `firestore.rules` to.
-  - Ensure you deployed rules with `"database": "<firestoreDatabaseId>"` in `firebase.json` (by default `firebase deploy --only firestore:rules` only deploys to `(default)` if `"database"` is omitted).
+- **`'vite' is not recognized` on `npm run build`**:
+  - Run `npm install` inside your local repo folder first.
+- **`npm error code ERESOLVE ... esbuild` on `npm install`**:
+  - Update `"esbuild"` in `package.json` to `"^0.28.0"` to match `vite` 8 (already fixed in this repo), then re-run `npm install`.
+- **`Failed to get Firebase project ...` during deploy**:
+  - `.firebaserc` still has `YOUR_PROJECT_ID` or another project ID. Run `firebase use <your-project-id>` before running `firebase deploy`.
+- **`HTTP Error: 403 ... requires billing to be enabled` when deploying Firestore rules**:
+  - `firebase.json` specifies a custom named database instead of `"(default)"`, which requires Blaze. Set `"database": "(default)"` in `firebase.json` and `"firestoreDatabaseId": "(default)"` in `firebase-applet-config.json` to use the free default database.
+- **Missing or insufficient permissions on every Firestore call**:
+  - Verify `firestoreDatabaseId` in `firebase-applet-config.json` matches the database you deployed `firestore.rules` to (and rebuild with `npm run build` after editing it).
   - Verify the signed-in Google email is in `/allowedUsers/{email}` (or matches `isBootstrapOwner()` in `firestore.rules`).
 - **`FirebaseError: Failed to get document because the client is offline`**:
   - Check that Cloud Firestore is enabled in the target project and `projectId` / `firestoreDatabaseId` in `firebase-applet-config.json` exist.
+- **`auth/api-key-not-valid` during Google Sign-In**:
+  - `firebase-applet-config.json` still has `YOUR_API_KEY`, a typo, or a key from another project (or wasn't rebuilt). Copy the real `apiKey`, `appId`, and `messagingSenderId` from **Project settings → Your apps → Web app** (`oAuthClientId`, `recaptchaSiteKey`, and `measurementId` can stay `""`), then run `npm run build && firebase deploy --only hosting`.
+- **`auth/configuration-not-found` during Google Sign-In**:
+  - Firebase Authentication has not been initialized yet. Open **Firebase Console → Authentication → Get started → Sign-in method → Google → Enable → Save**.
 - **`auth/unauthorized-domain` during Google Sign-In**:
   - Add the exact hostname (`your-site.web.app`, custom domain, or `*.run.app`) to **Firebase Console → Authentication → Settings → Authorized domains**.
+- **`Admin Portal Unavailable ... non-JSON content (text/html)` on `/admin`**:
+  - The deployed site is serving an older build from before Spark Cloud mode was added. Sync the latest code, run `npm run clean && npm run build && firebase deploy --only hosting`, and hard-refresh `/admin` (`Ctrl+Shift+R` / incognito).
+- **`<email> is not authorized as a Super Admin in Firestore security rules`**:
+  - `"bootstrapAdminEmail"` in `admin-config.json` is empty or doesn't match, or `firestore.local.rules` wasn't rebuilt and deployed. Set your lowercase Google email in `admin-config.json`, run `npm run rules:build && firebase deploy --only firestore:rules`, and confirm `firebase.json` points `"rules"` to `"firestore.local.rules"`. *(The frontend never loads or stores the admin email.)*
 - **`401` / `403` on `/api/*` after deployment**:
   - Confirm `firebase-applet-config.json` is included in the backend container so `src/server/verifyFirebaseToken.ts` validates `aud`/`iss` against the same `projectId` and queries the right `firestoreDatabaseId`.
   - Confirm the caller's lowercase email has an `enabled: true` document at `/allowedUsers/{email}` in Firestore (or is registered in `/admin`).

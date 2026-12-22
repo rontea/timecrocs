@@ -145,7 +145,7 @@ export const SyncModal: React.FC<SyncModalProps> = ({
             <Key className="w-4 h-4 text-amber-400 shrink-0" />
             <div className="flex-1">
               <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                Local Encryption Passphrase (Zero-Knowledge)
+                Local Sync Passphrase (Basic XOR Obfuscation)
               </label>
               <input
                 type="text"

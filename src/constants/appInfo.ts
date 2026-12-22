@@ -15,7 +15,7 @@ export const APP_INFO = {
   releaseChannel: 'Beta',
   runtimeStack: 'React 19 · Vite 8 · Express · SQLite · Firebase',
   author: 'rontea',
-  githubUrl: 'https://github.com/rontea',
+  githubUrl: 'https://github.com/rontea/timecrocs',
   websiteUrl: 'https://rontea.github.io/rontea-2026/',
   sponsorsUrl: 'https://github.com/sponsors/rontea'
 } as const;
@@ -109,7 +109,7 @@ export const OPEN_SOURCE_LIBRARIES: OpenSourceLibrary[] = [
   },
   {
     name: 'Google Gen AI SDK (@google/genai)',
-    version: '2.4.0',
+    version: '3.9.0',
     license: 'Apache-2.0',
     category: 'Cloud & AI',
     description: 'Server-side Gemini model execution powering the Prompt Studio test runner.',
@@ -133,7 +133,7 @@ export const OPEN_SOURCE_LIBRARIES: OpenSourceLibrary[] = [
   },
   {
     name: 'esbuild & Autoprefixer',
-    version: '0.25.0 / 10.4.21',
+    version: '0.28.0 / 10.4.21',
     license: 'MIT',
     category: 'Tooling & Web APIs',
     description: 'High-speed JavaScript bundling and vendor CSS prefixing.'
@@ -150,7 +150,7 @@ export const OPEN_SOURCE_LIBRARIES: OpenSourceLibrary[] = [
     version: 'Browser Standard',
     license: 'W3C',
     category: 'Tooling & Web APIs',
-    description: 'Procedural Web Audio alert chimes and 256-bit AES-GCM encrypted P2P sync payloads.'
+    description: 'Procedural Web Audio alert chimes and browser-based P2P sync payload encoding.'
   },
   {
     name: 'Plus Jakarta Sans & JetBrains Mono',

@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CustomTag, MaintenanceConfig, SyncDataPayload } from '../types/index.js';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import { auth, googleProvider } from '../firebase/config.js';
+import {
+  getSuperAdminConfigCloud,
+  saveSuperAdminConfigCloud,
+  resetSuperAdminConfigCloud
+} from '../firebase/firestoreService.js';
+import { hashPasswordPbkdf2 } from '../firebase/crypto.js';
+import { CustomTag, MaintenanceConfig, SuperAdminConfig, SyncDataPayload } from '../types/index.js';
 import { SuperAdminGateScreen } from './SuperAdminGateScreen.js';
 import { SuperAdminPanel } from './SuperAdminPanel.js';
 import { MobileConnectPanel } from './MobileConnectPanel.js';
@@ -75,6 +83,23 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const [hasDefaultPasswordEnv, setHasDefaultPasswordEnv] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
 
+  // Static Firebase Hosting (Spark plan) fallback mode — no Express /api/* backend
+  const [sparkMode, setSparkMode] = useState(false);
+  const [sparkUser, setSparkUser] = useState<User | null>(null);
+  const [sparkAuthReady, setSparkAuthReady] = useState(false);
+  const [sparkAuthBusy, setSparkAuthBusy] = useState(false);
+  const [sparkAuthError, setSparkAuthError] = useState<string | null>(null);
+  const [sparkCheckingAdmin, setSparkCheckingAdmin] = useState(false);
+  const [sparkIsSuperAdmin, setSparkIsSuperAdmin] = useState(false);
+  const [sparkConfig, setSparkConfig] = useState<SuperAdminConfig | null>(null);
+  const [sparkSetupUsername, setSparkSetupUsername] = useState('superadmin');
+  const [sparkSetupAdminEmail, setSparkSetupAdminEmail] = useState('');
+  const [sparkSetupPassword, setSparkSetupPassword] = useState('');
+  const [sparkSetupConfirm, setSparkSetupConfirm] = useState('');
+  const [sparkSetupShowPwd, setSparkSetupShowPwd] = useState(false);
+  const [sparkSetupSaving, setSparkSetupSaving] = useState(false);
+  const [sparkSetupError, setSparkSetupError] = useState<string | null>(null);
+
   // In-memory Bearer session token (never stored in localStorage/sessionStorage)
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [adminUsername, setAdminUsername] = useState('superadmin');
@@ -118,18 +143,30 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     setStatusError(null);
     try {
       const res = await fetch('/api/admin-auth/status');
-      const data = (await res.json().catch(() => ({}))) as {
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        // Static Firebase Hosting (Spark plan) returns index.html for /api/*
+        setSparkMode(true);
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as {
         initialized?: boolean;
         hasDefaultPasswordEnv?: boolean;
         error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(data.error || 'Unable to reach Admin status endpoint.');
+      } | null;
+      if (!res.ok || !data || typeof data.initialized !== 'boolean') {
+        throw new Error(data?.error || 'Unable to reach Admin status endpoint.');
       }
-      setInitialized(Boolean(data.initialized));
+      setSparkMode(false);
+      setInitialized(data.initialized);
       setHasDefaultPasswordEnv(Boolean(data.hasDefaultPasswordEnv));
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : 'Unable to check Super Admin status.');
+      if (err instanceof TypeError) {
+        // Network error reaching /api/* -> allow Spark Firebase Direct mode
+        setSparkMode(true);
+      } else {
+        setStatusError(err instanceof Error ? err.message : 'Unable to check Super Admin status.');
+      }
     } finally {
       setCheckingStatus(false);
     }
@@ -139,7 +176,134 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     void fetchAdminStatus();
   }, [fetchAdminStatus]);
 
+  // Listen to Firebase Auth when in Spark (Cloud Firestore) Admin mode
+  useEffect(() => {
+    if (!sparkMode) return;
+    const unsub = onAuthStateChanged(auth, user => {
+      setSparkUser(user);
+      setSparkAuthReady(true);
+    });
+    return unsub;
+  }, [sparkMode]);
+
+  // Verify Super Admin privileges against Firestore when signed in on Spark mode
+  useEffect(() => {
+    if (!sparkMode || !sparkAuthReady) return;
+    if (!sparkUser) {
+      setSparkIsSuperAdmin(false);
+      setSparkConfig(null);
+      setSparkCheckingAdmin(false);
+      return;
+    }
+
+    const emailLower = (sparkUser.email || '').trim().toLowerCase();
+    const isGoogleVerified = Boolean(
+      sparkUser.emailVerified &&
+        sparkUser.providerData?.some(p => p.providerId === 'google.com')
+    );
+
+    if (!isGoogleVerified || !emailLower) {
+      setSparkIsSuperAdmin(false);
+      setSparkConfig(null);
+      setSparkCheckingAdmin(false);
+      return;
+    }
+
+    let cancelled = false;
+    const verifySparkAdmin = async () => {
+      setSparkCheckingAdmin(true);
+      setSparkAuthError(null);
+      try {
+        const cfg = await getSuperAdminConfigCloud();
+        if (cancelled) return;
+        // firestore.rules restricts get on systemConfig/superAdmin strictly to isSuperAdmin()
+        // (bootstrap owner or configured adminEmail), so a successful read proves Super Admin access.
+        const isAllowedAdmin = true;
+
+        setSparkIsSuperAdmin(isAllowedAdmin);
+        setSparkConfig(cfg);
+        setSparkSetupAdminEmail(cfg?.adminEmail || emailLower);
+        setSparkSetupUsername(cfg?.username || 'superadmin');
+        setAdminUsername(cfg?.username || 'superadmin');
+        setPasswordChangedAt(cfg?.passwordChangedAt);
+      } catch {
+        if (cancelled) return;
+        setSparkIsSuperAdmin(false);
+        setSparkConfig(null);
+        setSparkAuthError(
+          `${sparkUser.email} is not authorized as a Super Admin in Firestore security rules. Set "bootstrapAdminEmail" in admin-config.json, confirm firebase.json uses "rules": "firestore.local.rules", then run npm run rules:build && firebase deploy --only firestore:rules.`
+        );
+      } finally {
+        if (!cancelled) setSparkCheckingAdmin(false);
+      }
+    };
+
+    void verifySparkAdmin();
+    return () => {
+      cancelled = true;
+    };
+  }, [sparkMode, sparkAuthReady, sparkUser]);
+
+  const handleSparkGoogleSignIn = async () => {
+    setSparkAuthError(null);
+    setSparkAuthBusy(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      setSparkAuthError(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setSparkAuthBusy(false);
+    }
+  };
+
+  const handleSparkInitializeConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sparkUser?.email) return;
+    setSparkSetupError(null);
+
+    const cleanUsername = sparkSetupUsername.trim() || 'superadmin';
+    const targetEmail = (sparkSetupAdminEmail.trim() || sparkUser.email).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setSparkSetupError('Enter a valid Google email address for the Super Admin.');
+      return;
+    }
+    if (sparkSetupPassword.length < 8) {
+      setSparkSetupError('Super Admin password must be at least 8 characters long.');
+      return;
+    }
+    if (sparkSetupPassword !== sparkSetupConfirm) {
+      setSparkSetupError('Passwords do not match.');
+      return;
+    }
+
+    setSparkSetupSaving(true);
+    try {
+      const { passwordHash, passwordSalt } = await hashPasswordPbkdf2(sparkSetupPassword);
+      const changedAt = new Date().toISOString();
+      const saved = await saveSuperAdminConfigCloud(sparkUser.uid, targetEmail, {
+        username: cleanUsername,
+        passwordHash,
+        passwordSalt,
+        mustChangePassword: false,
+        adminPortalInitialized: true,
+        passwordChangedAt: changedAt
+      });
+      setSparkConfig(saved);
+      setAdminUsername(saved.username);
+      setPasswordChangedAt(saved.passwordChangedAt);
+      setSparkSetupPassword('');
+      setSparkSetupConfirm('');
+    } catch (err) {
+      setSparkSetupError(
+        err instanceof Error ? err.message : 'Failed to save Super Admin configuration to Firestore.'
+      );
+    } finally {
+      setSparkSetupSaving(false);
+    }
+  };
+
   const fetchMaintenanceConfig = useCallback(async (token: string) => {
+    if (sparkMode) return;
     setMaintLoading(true);
     try {
       const res = await fetch('/api/admin/maintenance', {
@@ -160,13 +324,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     } finally {
       setMaintLoading(false);
     }
-  }, []);
+  }, [sparkMode]);
 
   useEffect(() => {
-    if (adminToken) {
+    if (adminToken && !sparkMode) {
       void fetchMaintenanceConfig(adminToken);
     }
-  }, [adminToken, fetchMaintenanceConfig]);
+  }, [adminToken, sparkMode, fetchMaintenanceConfig]);
 
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -207,6 +371,15 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   };
 
   const handleLogoutAdmin = async () => {
+    if (sparkMode) {
+      await signOut(auth).catch(() => {});
+      setSparkIsSuperAdmin(false);
+      setSparkConfig(null);
+      setCurrentPwd('');
+      setNextPwd('');
+      setConfirmNextPwd('');
+      return;
+    }
     if (adminToken) {
       await fetch('/api/admin-auth/logout', {
         method: 'POST',
@@ -223,7 +396,6 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   const handleRotatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwdStatus(null);
-    if (!adminToken) return;
 
     if (nextPwd.length < 8) {
       setPwdStatus({ type: 'error', text: 'New password must be at least 8 characters long.' });
@@ -233,6 +405,46 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
       setPwdStatus({ type: 'error', text: 'New passwords do not match.' });
       return;
     }
+
+    if (sparkMode) {
+      if (!sparkUser?.email || !sparkIsSuperAdmin) return;
+      setIsSavingPwd(true);
+      try {
+        const { passwordHash, passwordSalt } = await hashPasswordPbkdf2(nextPwd);
+        const changedAt = new Date().toISOString();
+        const saved = await saveSuperAdminConfigCloud(
+          sparkUser.uid,
+          sparkConfig?.adminEmail || sparkUser.email.toLowerCase(),
+          {
+            username: sparkConfig?.username || adminUsername || 'superadmin',
+            passwordHash,
+            passwordSalt,
+            mustChangePassword: false,
+            adminPortalInitialized: true,
+            passwordChangedAt: changedAt
+          }
+        );
+        setSparkConfig(saved);
+        setPasswordChangedAt(saved.passwordChangedAt);
+        setCurrentPwd('');
+        setNextPwd('');
+        setConfirmNextPwd('');
+        setPwdStatus({
+          type: 'success',
+          text: 'Super Admin password hash updated securely in Firestore.'
+        });
+      } catch (err) {
+        setPwdStatus({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Failed to update Super Admin password.'
+        });
+      } finally {
+        setIsSavingPwd(false);
+      }
+      return;
+    }
+
+    if (!adminToken) return;
 
     setIsSavingPwd(true);
     try {
@@ -282,8 +494,24 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
   };
 
   const handleResetToInstallation = async () => {
-    if (!adminToken) return;
     setResetError(null);
+    if (sparkMode) {
+      if (!sparkIsSuperAdmin) return;
+      setIsResettingInstall(true);
+      try {
+        await resetSuperAdminConfigCloud();
+        setSparkConfig(null);
+        setConfirmResetStep(false);
+        setResetClearAllowlist(false);
+      } catch (err) {
+        setResetError(err instanceof Error ? err.message : 'Failed to reset installation state.');
+      } finally {
+        setIsResettingInstall(false);
+      }
+      return;
+    }
+
+    if (!adminToken) return;
     setIsResettingInstall(true);
     try {
       const res = await fetch('/api/admin-auth/reset-installation', {
@@ -405,8 +633,238 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     );
   }
 
-  // Step 1: Installation / Default Password Replacement (No Google Login)
-  if (!initialized) {
+  // Spark Plan (Static Firebase Hosting) Admin Flow — Verified Google Sign-In + Firestore
+  if (sparkMode) {
+    if (!sparkAuthReady || sparkCheckingAdmin) {
+      return (
+        <div className="min-h-[100dvh] w-full bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+          <div className="flex flex-col items-center gap-3 text-center">
+            <Shield className="w-8 h-8 text-amber-400" />
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
+              <span>Verifying Super Admin access in Firestore...</span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (!sparkUser || !sparkIsSuperAdmin) {
+      return (
+        <div className="min-h-[100dvh] w-full bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+          <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,rgba(245,158,11,0.14),transparent_55%)]" />
+          <div className="relative z-10 w-full max-w-md rounded-2xl bg-slate-900/95 border border-slate-800 shadow-2xl p-6 sm:p-8 space-y-5 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center mx-auto">
+              <Shield className="w-6 h-6 text-amber-400" />
+            </div>
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-amber-950/70 border border-amber-800/70 text-[10px] font-mono font-semibold uppercase tracking-wider text-amber-300">
+                <Lock className="w-3 h-3" />
+                <span>Spark Cloud Admin • /admin</span>
+              </div>
+              <h1 className="text-xl font-bold text-white">Super Admin Sign-In</h1>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                This site is hosted on the free Spark plan without an Express backend. Sign in with your verified Super Admin Google account to initialize or manage admin access securely via Firestore Security Rules.
+              </p>
+            </div>
+
+            {sparkAuthError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-950/50 border border-red-800/70 text-xs text-red-200 flex items-start gap-2 text-left"
+              >
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{sparkAuthError}</span>
+              </div>
+            )}
+
+            {sparkUser && !sparkIsSuperAdmin ? (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-300">
+                  Signed in as <span className="font-mono text-amber-300">{sparkUser.email}</span>, which is not authorized as Super Admin.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleLogoutAdmin()}
+                  className="w-full py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Sign Out &amp; Switch Account
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={sparkAuthBusy}
+                onClick={() => void handleSparkGoogleSignIn()}
+                className="w-full py-2.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                {sparkAuthBusy ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Signing in...</span>
+                  </>
+                ) : (
+                  <>
+                    <Unlock className="w-4 h-4" />
+                    <span>Sign In with Super Admin Google Account</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
+              <button
+                type="button"
+                onClick={onNavigateMain}
+                className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Main Login (/)</span>
+              </button>
+              <span className="font-mono text-[10px] text-slate-500">Firebase Auth</span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // First-Run Setup in Spark Mode: create systemConfig/superAdmin record in Firestore
+    if (!sparkConfig) {
+      return (
+        <div className="min-h-[100dvh] w-full bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden">
+          <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,rgba(16,185,129,0.12),transparent_55%)]" />
+          <div className="relative z-10 w-full max-w-md rounded-2xl bg-slate-900/95 border border-slate-800 shadow-2xl p-6 sm:p-8 space-y-5">
+            <div className="flex flex-col items-center text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
+                <KeyRound className="w-6 h-6 text-emerald-400" />
+              </div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-950/70 border border-emerald-800/70 text-[10px] font-mono font-semibold uppercase tracking-wider text-emerald-300">
+                <span>First-Run Firestore Setup</span>
+              </div>
+              <h1 className="text-xl font-bold text-white">Initialize Super Admin</h1>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Signed in as <span className="font-mono text-slate-200">{sparkUser.email}</span>. Set your Super Admin configuration and password hash (stored securely via PBKDF2-SHA256 in Firestore) to open the Admin Console.
+              </p>
+            </div>
+
+            {sparkSetupError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-950/50 border border-red-800/70 text-xs text-red-200 flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{sparkSetupError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSparkInitializeConfig} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Super Admin Username
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={sparkSetupUsername}
+                  onChange={e => setSparkSetupUsername(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Super Admin Google Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={sparkSetupAdminEmail}
+                  onChange={e => setSparkSetupAdminEmail(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Super Admin Password (min 8 chars)
+                </label>
+                <div className="relative">
+                  <input
+                    type={sparkSetupShowPwd ? 'text' : 'password'}
+                    required
+                    value={sparkSetupPassword}
+                    onChange={e => setSparkSetupPassword(e.target.value)}
+                    placeholder="Create a strong password"
+                    className="w-full px-3 py-2 pr-10 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSparkSetupShowPwd(v => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 p-1"
+                  >
+                    {sparkSetupShowPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-300 mb-1">
+                  Confirm Password
+                </label>
+                <input
+                  type={sparkSetupShowPwd ? 'text' : 'password'}
+                  required
+                  value={sparkSetupConfirm}
+                  onChange={e => setSparkSetupConfirm(e.target.value)}
+                  placeholder="Re-enter password"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={sparkSetupSaving}
+                className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {sparkSetupSaving ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Saving Super Admin Config...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>Initialize Admin &amp; Open Console</span>
+                  </>
+                )}
+              </button>
+            </form>
+
+            <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
+              <button
+                type="button"
+                onClick={onNavigateMain}
+                className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Main Login (/)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleLogoutAdmin()}
+                className="text-slate-400 hover:text-red-300 cursor-pointer"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+  }
+
+  // Step 1: Installation / Default Password Replacement (Express Backend Mode)
+  if (!sparkMode && !initialized) {
     return (
       <SuperAdminGateScreen
         hasDefaultPasswordEnv={hasDefaultPasswordEnv}
@@ -422,8 +880,8 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
     );
   }
 
-  // Step 2: Super Admin Username + Password Login (No Google Login)
-  if (!adminToken) {
+  // Step 2: Super Admin Username + Password Login (Express Backend Mode)
+  if (!sparkMode && !adminToken) {
     return (
       <div className="min-h-[100dvh] w-full bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4 sm:p-6 relative overflow-hidden">
         <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top,rgba(245,158,11,0.14),transparent_55%)]" />
@@ -578,7 +1036,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           </button>
 
           <span className="hidden md:inline-block px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-300 max-w-[200px] truncate">
-            {adminUsername}
+            {sparkMode ? sparkUser?.email || adminUsername : adminUsername}
           </span>
 
           <button
@@ -669,8 +1127,13 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
           <div className="h-full overflow-y-auto p-4 sm:p-6">
             <div className="max-w-4xl mx-auto">
               <SuperAdminPanel
-                adminToken={adminToken}
-                adminUsername={adminUsername}
+                adminToken={adminToken || ''}
+                adminUsername={sparkMode ? sparkUser?.email || adminUsername : adminUsername}
+                cloudAdmin={
+                  sparkMode && sparkUser?.email
+                    ? { uid: sparkUser.uid, email: sparkUser.email.toLowerCase() }
+                    : undefined
+                }
                 onSessionExpired={() => setAdminToken(null)}
                 onLockPortal={() => void handleLogoutAdmin()}
               />
@@ -681,49 +1144,79 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
         {activeAdminTab === 'mobile' && (
           <div className="h-full overflow-y-auto p-4 sm:p-6">
             <div className="max-w-4xl mx-auto">
-              <MobileConnectPanel
-                adminToken={adminToken}
-                onSessionExpired={() => setAdminToken(null)}
-              />
+              {sparkMode ? (
+                <div className="rounded-2xl bg-slate-900/90 border border-slate-800 p-6 text-center space-y-2">
+                  <Smartphone className="w-7 h-7 text-cyan-400 mx-auto" />
+                  <h3 className="text-sm font-bold text-white">Express Backend Required</h3>
+                  <p className="text-xs text-slate-400 max-w-md mx-auto">
+                    Mobile App Connect pairing endpoints (<span className="font-mono text-slate-300">/api/mobile/v1/*</span>) require deploying <span className="font-mono text-slate-300">server.ts</span> (Cloud Run / Blaze plan).
+                  </p>
+                </div>
+              ) : (
+                <MobileConnectPanel
+                  adminToken={adminToken || ''}
+                  onSessionExpired={() => setAdminToken(null)}
+                />
+              )}
             </div>
           </div>
         )}
 
-        {activeAdminTab === 'backend' && (
-          <SettingsView
-            initialSection="storage"
-            selectedTimezone={selectedTimezone}
-            onSelectTimezone={onSelectTimezone}
-            tags={tags}
-            onSaveTag={onSaveTag}
-            onDeleteTag={onDeleteTag}
-            soundEnabled={soundEnabled}
-            setSoundEnabled={setSoundEnabled}
-            onExportCurrentData={onExportCurrentData}
-            onImportData={onImportData}
-            userEmail={null}
-            onGoogleLogin={() => {}}
-            onGoogleLogout={() => {}}
-            eventsCount={eventsCount}
-            tasksCount={tasksCount}
-            promptsCount={promptsCount}
-            navPosition={navPosition}
-            onSetNavPosition={onSetNavPosition}
-            onResetAllSettings={onResetAllSettings}
-            onResetTagsToDefault={onResetTagsToDefault}
-            isCloudSynced={false}
-            firebaseProjectId={firebaseProjectId}
-            onMigrateLocalToCloud={onMigrateLocalToCloud}
-            uid={null}
-            isSuperAdmin={true}
-            superAdminOnly={true}
-            adminToken={adminToken}
-            adminUsername={adminUsername}
-          />
-        )}
+        {activeAdminTab === 'backend' &&
+          (sparkMode ? (
+            <div className="h-full overflow-y-auto p-4 sm:p-6">
+              <div className="max-w-4xl mx-auto rounded-2xl bg-slate-900/90 border border-slate-800 p-6 text-center space-y-2">
+                <Server className="w-7 h-7 text-amber-400 mx-auto" />
+                <h3 className="text-sm font-bold text-white">Running in Spark Cloud Mode</h3>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  SQLite storage maintenance tasks require the Express backend (<span className="font-mono text-slate-300">server.ts</span>). User data is synced directly to Cloud Firestore.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <SettingsView
+              initialSection="storage"
+              selectedTimezone={selectedTimezone}
+              onSelectTimezone={onSelectTimezone}
+              tags={tags}
+              onSaveTag={onSaveTag}
+              onDeleteTag={onDeleteTag}
+              soundEnabled={soundEnabled}
+              setSoundEnabled={setSoundEnabled}
+              onExportCurrentData={onExportCurrentData}
+              onImportData={onImportData}
+              userEmail={null}
+              onGoogleLogin={() => {}}
+              onGoogleLogout={() => {}}
+              eventsCount={eventsCount}
+              tasksCount={tasksCount}
+              promptsCount={promptsCount}
+              navPosition={navPosition}
+              onSetNavPosition={onSetNavPosition}
+              onResetAllSettings={onResetAllSettings}
+              onResetTagsToDefault={onResetTagsToDefault}
+              isCloudSynced={false}
+              firebaseProjectId={firebaseProjectId}
+              onMigrateLocalToCloud={onMigrateLocalToCloud}
+              uid={null}
+              isSuperAdmin={true}
+              superAdminOnly={true}
+              adminToken={adminToken || ''}
+              adminUsername={adminUsername}
+            />
+          ))}
 
         {activeAdminTab === 'maintenance' && (
           <div className="h-full overflow-y-auto p-4 sm:p-6">
+            {sparkMode ? (
+              <div className="max-w-3xl mx-auto rounded-2xl bg-slate-900/90 border border-slate-800 p-6 text-center space-y-2">
+                <Wrench className="w-7 h-7 text-orange-400 mx-auto" />
+                <h3 className="text-sm font-bold text-white">Express Backend Required</h3>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  Server-enforced Maintenance Mode requires the Express backend (<span className="font-mono text-slate-300">/api/admin/maintenance</span> on Cloud Run / Blaze plan).
+                </p>
+              </div>
+            ) : (
             <div className="max-w-3xl mx-auto space-y-6">
               {/* Live Maintenance Status & Toggle */}
               <div
@@ -922,6 +1415,7 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                 </div>
               </div>
             </div>
+            )}
           </div>
         )}
 
@@ -972,15 +1466,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                   </div>
                 )}
 
-                <form onSubmit={handleRotatePassword} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <input
-                    type={showRotatePwds ? 'text' : 'password'}
-                    required
-                    value={currentPwd}
-                    onChange={e => setCurrentPwd(e.target.value)}
-                    placeholder="Current password"
-                    className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
-                  />
+                <form onSubmit={handleRotatePassword} className={`grid grid-cols-1 ${sparkMode ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-3`}>
+                  {!sparkMode && (
+                    <input
+                      type={showRotatePwds ? 'text' : 'password'}
+                      required
+                      value={currentPwd}
+                      onChange={e => setCurrentPwd(e.target.value)}
+                      placeholder="Current password"
+                      className="px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                    />
+                  )}
                   <input
                     type={showRotatePwds ? 'text' : 'password'}
                     required
@@ -1044,15 +1540,17 @@ export const AdminPortal: React.FC<AdminPortalProps> = ({
                     <p className="text-xs text-red-200 font-medium">
                       Confirm reset: You will be returned to the First Installation screen on /admin.
                     </p>
-                    <label className="flex items-center gap-2 text-xs text-red-200/90 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={resetClearAllowlist}
-                        onChange={e => setResetClearAllowlist(e.target.checked)}
-                        className="rounded border-red-700 bg-slate-950 text-red-500"
-                      />
-                      <span>Also clear registered users allowlist</span>
-                    </label>
+                    {!sparkMode && (
+                      <label className="flex items-center gap-2 text-xs text-red-200/90 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={resetClearAllowlist}
+                          onChange={e => setResetClearAllowlist(e.target.checked)}
+                          className="rounded border-red-700 bg-slate-950 text-red-500"
+                        />
+                        <span>Also clear registered users allowlist</span>
+                      </label>
+                    )}
                     <div className="flex items-center gap-2.5">
                       <button
                         type="button"

@@ -63,13 +63,21 @@ export const SuperAdminGateScreen: React.FC<SuperAdminGateScreenProps> = ({
           password: defaultPassword
         })
       });
-      const data = (await res.json().catch(() => ({}))) as {
+      const contentType = res.headers.get('content-type') || '';
+      const data = (contentType.includes('application/json')
+        ? await res.json().catch(() => null)
+        : null) as {
         token?: string;
         username?: string;
         error?: string;
-      };
-      if (!res.ok || !data.token) {
-        throw new Error(data.error || 'Invalid default Super Admin credentials.');
+      } | null;
+      if (!res.ok || !data?.token) {
+        if (!contentType.includes('application/json')) {
+          throw new Error(
+            `Admin backend unavailable (/api/admin-auth/login-default returned HTTP ${res.status} with non-JSON content). Verify the Express backend (server.ts / Cloud Run) is deployed and wired to /api/**.`
+          );
+        }
+        throw new Error(data?.error || 'Invalid default Super Admin credentials.');
       }
 
       setSetupToken(data.token);
@@ -119,14 +127,22 @@ export const SuperAdminGateScreen: React.FC<SuperAdminGateScreenProps> = ({
             newPassword
           })
         });
-        const data = (await res.json().catch(() => ({}))) as {
+        const contentType = res.headers.get('content-type') || '';
+        const data = (contentType.includes('application/json')
+          ? await res.json().catch(() => null)
+          : null) as {
           token?: string;
           username?: string;
           passwordChangedAt?: string;
           error?: string;
-        };
-        if (!res.ok || !data.token) {
-          throw new Error(data.error || 'Failed to save new Super Admin password.');
+        } | null;
+        if (!res.ok || !data?.token) {
+          if (!contentType.includes('application/json')) {
+            throw new Error(
+              `Admin backend unavailable (/api/admin-auth/set-initial-password returned HTTP ${res.status} with non-JSON content). Verify the Express backend (server.ts / Cloud Run) is deployed and wired to /api/**.`
+            );
+          }
+          throw new Error(data?.error || 'Failed to save new Super Admin password.');
         }
         onSetupCompleted({
           token: data.token,
@@ -142,14 +158,22 @@ export const SuperAdminGateScreen: React.FC<SuperAdminGateScreenProps> = ({
             password: newPassword
           })
         });
-        const data = (await res.json().catch(() => ({}))) as {
+        const contentType = res.headers.get('content-type') || '';
+        const data = (contentType.includes('application/json')
+          ? await res.json().catch(() => null)
+          : null) as {
           token?: string;
           username?: string;
           passwordChangedAt?: string;
           error?: string;
-        };
-        if (!res.ok || !data.token) {
-          throw new Error(data.error || 'Failed to initialize Super Admin password.');
+        } | null;
+        if (!res.ok || !data?.token) {
+          if (!contentType.includes('application/json')) {
+            throw new Error(
+              `Admin backend unavailable (/api/admin-auth/bootstrap returned HTTP ${res.status} with non-JSON content). Verify the Express backend (server.ts / Cloud Run) is deployed and wired to /api/**.`
+            );
+          }
+          throw new Error(data?.error || `Failed to initialize Super Admin password (HTTP ${res.status}).`);
         }
         onSetupCompleted({
           token: data.token,

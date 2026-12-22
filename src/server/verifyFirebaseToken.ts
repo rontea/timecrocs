@@ -216,7 +216,7 @@ export async function verifyFirebaseGoogleIdToken(idToken: string): Promise<Veri
   };
 }
 
-export const OWNER_RUNTIME_EMAIL = 'izafelion@gmail.com';
+export const OWNER_RUNTIME_EMAIL = '';
 
 export function cleanEnvValue(raw: string | undefined): string {
   if (!raw) return '';
@@ -234,7 +234,8 @@ export function getBootstrapSuperAdminEmail(): string {
 
 export function isEligibleBootstrapAdminEmail(emailLower: string): boolean {
   if (!emailLower) return false;
-  return emailLower === getBootstrapSuperAdminEmail() || emailLower === OWNER_RUNTIME_EMAIL;
+  const bootstrap = getBootstrapSuperAdminEmail();
+  return Boolean(bootstrap) && emailLower === bootstrap;
 }
 
 export async function checkEmailAllowedForMainApp(emailLower: string, idToken: string): Promise<boolean> {
