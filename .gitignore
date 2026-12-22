@@ -17,4 +17,5 @@ firebase-applet-config.json
 public/assets/
 admin-config.json
 firestore.local.rules
+.aistudio/
 
